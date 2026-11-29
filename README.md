@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Gas-Mopeka-2E7D32" alt="Mopeka">
   <img src="https://img.shields.io/badge/Cloud-keine-brightgreen" alt="Ohne Cloud">
   <img src="https://img.shields.io/badge/Lizenz-PolyForm%20Noncommercial-blue" alt="Lizenz PolyForm Noncommercial">
-  <img src="https://img.shields.io/badge/Version-0.2.7-F3A43B" alt="Version">
+  <img src="https://img.shields.io/badge/Version-0.2.8-F3A43B" alt="Version">
 </p>
 
 > Die schlanke Ausgabe von Simple Open Camper (S.O.C.) für alle, die **Victron, Gas und Akkus** sehen und bedienen

@@ -16,6 +16,9 @@ Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware get
   schaltet um; Leistung/Energie, wenn der Shelly misst. **Shelly Plus Uni:** zusätzlich eine Kachel mit Spannung,
   Temperatur-/Feuchtefühlern (DS18B20/DHT22), Eingängen und Impulszähler. Stand alle 30 s, Befehle sofort; bis 8 Shellys.
   Build-Schalter `-DWITH_SHELLY_BLE=0`.
+- 🖥️ **Waveshare 7" (Firmware 0.2.10, gleicher Stand wie Simple Open Camper 0.2.10)** – Phoenix Inverter Smart mit
+  Ein / Aus / ECO (Kachel antippen) und **Shelly per Bluetooth** *(Beta, ungetestet)*: am Display unter Einstellungen →
+  „Shelly (BT)“ einschalten, suchen, hinzufügen (ab Werk aus); Messwerte des Plus Uni in der Unterzeile der Kachel.
 
 **Behoben**
 - Englisch: Die Wechselrichter-Kachel hieß „Inverting“ statt „Inverter“ (Gerätename und Zustand waren dasselbe Wort).
