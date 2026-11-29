@@ -698,6 +698,7 @@ const char *victron_state_text(int s) {
     case 247: return "Auto-Ausgleich";
     case 248: return "BatterySafe";
     case 252: return "Externe Steuerung";
+    case VIC_STATE_ECO_ON: return "ECO – Wechselrichter an";   // eigener Wert (victron_ctl.cpp)
     default: return s < 0 ? "–" : "Unbekannt";
   }
 }

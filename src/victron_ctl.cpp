@@ -93,7 +93,19 @@ void parse(const uint8_t *d, size_t n) {
   }
 }
 
-void on_notify(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { parse(d, n); }
+uint8_t s_dump = 0;   // Wechselrichter: die ersten Antworten je Verbindung ins Debug-Log (Fehlersuche)
+
+void on_notify(NimBLERemoteCharacteristic *ch, uint8_t *d, size_t n, bool) {
+  if (s_dump) {
+    s_dump--;
+    char b[3 * 24 + 1];
+    size_t k = 0;
+    for (size_t i = 0; i < n && i < 24; i++) k += snprintf(b + k, sizeof(b) - k, "%02x ", d[i]);
+    b[k] = 0;
+    logf("rx %s: %s", ch ? ch->getUUID().toString().substr(4, 4).c_str() : "?", b);
+  }
+  parse(d, n);
+}
 
 class CB : public NimBLEClientCallbacks {
   void onPassKeyEntry(NimBLEConnInfo &ci) override {
@@ -155,6 +167,22 @@ int norm_mode(bool inv, uint32_t v) {
   return (v == 0 || v == 4) ? 4 : 1;
 }
 
+// Auf den GEWUENSCHTEN Modus warten: Der Wechselrichter meldet seinen Modus laufend mit (auch den alten, bevor er
+// umschaltet) – ein beliebiger Wert ist also noch keine Bestaetigung. seen = zuletzt gemeldeter Modus (-1 = keiner).
+bool wait_mode(bool inv, int want, int &seen, uint32_t ms, NimBLERemoteCharacteristic *init) {
+  uint32_t t0 = millis();
+  seen = -1;
+  for (;;) {
+    uint32_t used = millis() - t0, v;
+    if (used >= ms || !wait_reg(REG_MODE, v, ms - used, init)) break;
+    seen = norm_mode(inv, v);
+    if (seen == want) return true;
+    Lock l;
+    s_rx.erase(REG_MODE);   // alter Stand – weiter auf den neuen warten
+  }
+  return false;
+}
+
 void set_status(const std::string &mac, const std::string &t) {
   Lock l;
   s_st[mac].status = t;
@@ -189,6 +217,7 @@ void vctl_fill(VictronInfo &v) {
     else if (v.state == 0) v.mode = 4;   // Zustand aus dem Werbepaket: Aus
     else if (v.state == 1) v.mode = 5;   // Sparbetrieb = ECO sucht Last
     else v.mode = s->mode == 5 ? 5 : 2;  // laeuft: ECO mit Last sieht aus wie Ein – zuletzt gelesenen Stand behalten
+    if (v.mode == 5 && v.state == 9) v.state = VIC_STATE_ECO_ON;   // ECO mit Last: sonst nicht von "Ein" zu unterscheiden
     if (!s->status.empty() && v.status == "OK") v.status = s->status;
     return;
   }
@@ -351,39 +380,60 @@ void vctl_connect_now() {
     err = tr("Nicht erreichbar – VictronConnect getrennt? In Reichweite?");
   }
   bool done = false;
+  // Befehle: zweites Byte 0x00 beim Orion (Mitschnitt), 0x03 beim Phoenix Inverter Smart (Protokollwissen aus
+  // Olen/VictronConnect, phoenix.py – dort schaltet "06 03 82 19 02 00 41 <Modus>")
+  const uint8_t tag = inv ? 0x03 : 0x00;
   if (ok) {
     for (auto *ch : {ci, cc, cb})
       if (ch && ch->canNotify()) ch->subscribe(true, on_notify, true);
-    // Startfolge wie VictronConnect (Mitschnitt Orion)
-    static const uint8_t I1[] = {0xFA, 0x80, 0xFF}, I2[] = {0xF9, 0x80}, C1[] = {0x01}, C2[] = {0x03, 0x00},
-                         C3[] = {0x06, 0x00, 0x82, 0x18, 0x93, 0x42, 0x10, 0x27};
+    if (inv) s_dump = 16;
+    // Startfolge wie VictronConnect (Mitschnitt Orion bzw. Phoenix)
+    static const uint8_t I1[] = {0xFA, 0x80, 0xFF}, I2[] = {0xF9, 0x80}, I3[] = {0x01}, C1[] = {0x01}, C2[] = {0x03, 0x00},
+                         C3[] = {0x06, 0x00, 0x82, 0x18, 0x93, 0x42, 0x10, 0x27},
+                         C3I[] = {0x06, 0x00, 0x82, 0x18, 0x93, 0x42, 0x10, 0x27, 0x03, 0x01, 0x03, 0x03},
+                         KEEP[] = {0xF9, 0x41};
     wr(ci, I1, sizeof(I1));
     vTaskDelay(pdMS_TO_TICKS(300));
     wr(ci, I2, sizeof(I2));
     vTaskDelay(pdMS_TO_TICKS(300));
+    if (inv) {
+      wr(ci, I3, sizeof(I3));
+      vTaskDelay(pdMS_TO_TICKS(200));
+    }
     wr(cc, C1, sizeof(C1));
     vTaskDelay(pdMS_TO_TICKS(200));
     wr(cc, C2, sizeof(C2));
     vTaskDelay(pdMS_TO_TICKS(200));
-    wr(cc, C3, sizeof(C3));
+    if (inv) wr(cc, C3I, sizeof(C3I));
+    else wr(cc, C3, sizeof(C3));
     vTaskDelay(pdMS_TO_TICKS(300));
+    if (inv) {
+      wr(ci, KEEP, sizeof(KEEP));
+      vTaskDelay(pdMS_TO_TICKS(500));   // erste Werte (auch den aktuellen Modus) ankommen lassen
+    }
     done = true;
     uint32_t v;
     if (j.mode >= 0) {
-      uint8_t m[] = {0x06, 0x00, 0x82, 0x19, REG_MODE >> 8, REG_MODE & 0xFF, 0x41, (uint8_t)j.mode};
+      uint8_t m[] = {0x06, tag, 0x82, 0x19, REG_MODE >> 8, REG_MODE & 0xFF, 0x41, (uint8_t)j.mode};
       {
         Lock l;
         s_rx.erase(REG_MODE);
       }
       wr(cc, m, sizeof(m));
-      if (wait_reg(REG_MODE, v, 2500, ci)) {
-        logf("%s: Modus %lu bestaetigt", j.mac.c_str(), (unsigned long)v);
+      int seen = -1;
+      if (wait_mode(inv, norm_mode(inv, j.mode), seen, 5000, ci)) {
+        logf("%s: Modus %d bestaetigt", j.mac.c_str(), seen);
         Lock l;
-        s_st[j.mac].mode = norm_mode(inv, v);
+        s_st[j.mac].mode = seen;
         s_st[j.mac].mode_ms = millis();
       } else {
         done = false;
+        logf("%s: Modus %d nicht uebernommen (meldet %d)", j.mac.c_str(), j.mode, seen);
         err = tr("Gerät hat den Schalter nicht bestätigt");
+        Lock l;
+        St &s = s_st[j.mac];
+        s.mode = seen;   // echten Stand zeigen statt des gewuenschten (-1 = unbekannt)
+        s.mode_ms = seen >= 0 ? millis() : 0;
       }
     }
     if (!isnan(j.limit)) {
@@ -404,7 +454,7 @@ void vctl_connect_now() {
       }
     }
     // Stand lesen (immer: zeigt danach den echten Wert)
-    static const uint8_t RM[] = {0x05, 0x00, 0x81, 0x19, REG_MODE >> 8, REG_MODE & 0xFF};
+    const uint8_t RM[] = {0x05, tag, 0x81, 0x19, REG_MODE >> 8, REG_MODE & 0xFF};
     static const uint8_t RI[] = {0x05, 0x00, 0x81, 0x19, REG_IMAX >> 8, REG_IMAX & 0xFF};
     {
       Lock l;

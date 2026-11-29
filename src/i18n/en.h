@@ -88,6 +88,7 @@
 {"Ladegerät", "Charger"},
 {"Wechselrichter", "Inverter"},
 {"Wechselrichter an", "Inverting"},
+{"ECO – Wechselrichter an", "ECO – inverting"},
 {"DC-System", "DC system"},
 {"Solarregler", "Solar charger"},
 {"Lichtmaschinenregler", "Alternator regulator"},

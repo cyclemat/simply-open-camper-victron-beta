@@ -5,7 +5,8 @@
 // schreibt das Register und trennt wieder. Register wie im offiziellen VE.Direct-Dokument "Orion XS HEX protocol":
 // 0x0200 Geraetemodus (1 an, 4 aus), 0xEDF0 maximaler Ladestrom (0,1 A, dauerhaft gespeichert).
 // Phoenix Inverter (VE.Direct "Phoenix Inverter HEX protocol"): 0x0200 Geraetemodus 2 an, 4 aus, 5 ECO (0xFD Ruhezustand).
-// Eigene Umsetzung nach Protokollwissen aus vvvrrooomm/victron und Prinsessen/victron-ble-openhab (ohne Lizenz).
+// Eigene Umsetzung nach Protokollwissen aus vvvrrooomm/victron und Prinsessen/victron-ble-openhab (ohne Lizenz) sowie
+// Olen/VictronConnect (GPL-3.0, nur Protokollwissen: Startfolge und Befehlsbyte 0x03 des Phoenix Inverter Smart).
 #pragma once
 #include <stdint.h>
 #include <string>

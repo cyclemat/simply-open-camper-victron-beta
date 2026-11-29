@@ -2,6 +2,17 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.9 – 2026-11-29
+
+**Behoben**
+- Phoenix Inverter Smart *(Beta)*: Ein / Aus / ECO schaltete nicht (Rückmeldung eines Testers). Befehle und Startfolge
+  jetzt wie beim Phoenix üblich (Befehlsbyte 0x03 statt 0x00, längere Startfolge). Als „bestätigt“ gilt nur noch der
+  gewünschte Modus – vorher reichte der alte Stand, den der Wechselrichter laufend mitschickt. Klappt das Umschalten
+  nicht, zeigt die Kachel den echten Modus und „Gerät hat den Schalter nicht bestätigt“.
+- Phoenix im ECO-Modus mit Last zeigte „Wechselrichter an“ wie im normalen Betrieb – jetzt „ECO – Wechselrichter an“.
+- Fehlersuche: Bei eingeschaltetem Debug-Log schreibt das Panel die ersten Antworten des Phoenix je Verbindung mit
+  (Weboberfläche → Fehlersuche).
+
 ## 0.2.8 – 2026-11-29
 
 **Neu**

@@ -136,6 +136,7 @@ void victron_rename(const std::string &mac, const std::string &name);
 VicKind victron_kind_of_record(uint8_t record);
 const char *victron_kind_text(VicKind k);
 const char *victron_meter_text(int meter);   // "Kühlschrank", "Lichtmaschine", ... (0 = "")          // "Solarregler", "Batteriemonitor", ...
+#define VIC_STATE_ECO_ON 1005   // eigener Zustand: Wechselrichter im ECO-Modus, laeuft gerade (Last da)
 const char *victron_state_text(int state);         // Betriebszustand, z. B. "Bulk", "Erhaltung"
 
 // DC-Leistung in W: vom GX gemeldet (power_w) oder Spannung x Strom (Batterie bzw. Ausgang); NAN = unbekannt
