@@ -76,6 +76,7 @@ VicKind victron_kind_of_record(uint8_t record) {
   switch (record) {
     case 0x01: return VIC_SOLAR;
     case 0x02: return VIC_SHUNT;
+    case 0x03: return VIC_INVERTER;  // Phoenix Inverter Smart (Instant Readout) – Beta
     case 0x08: return VIC_CHARGER;   // Blue Smart IP22/IP65/IP67, Phoenix Smart Charger
     case 0x0D: return VIC_DCSYS;     // SmartShunt als DC-Energiezaehler (Verbraucher oder Quelle)
     case 0x04:
@@ -197,6 +198,20 @@ static bool parse_record(uint8_t record, const uint8_t *p, size_t n, VictronInfo
       else if (v.aux_mode == 1) v.aux = u16(aux, 0.01f);
       else if (v.aux_mode == 2) v.aux = aux == 0xFFFF ? NAN : aux * 0.01f - 273.15f;
       else v.aux = NAN;
+      return true;
+    }
+    case 0x03: {  // Wechselrichter (Phoenix Inverter Smart) – Beta, nach dem Victron-Datenblatt "Extra manufacturer data":
+                  // Zustand 8, Alarm 16, Batterie V 16 (0,01, mit Vorzeichen), AC-Scheinleistung VA 16, AC V 15 (0,01), AC A 11 (0,1)
+      if (n < 10) return false;
+      v.state = b.u(8);
+      v.alarm = b.u(16);
+      v.bat_v = s16(b.s(16), 0.01f);
+      v.ac_w = u16(b.u(16), 1.0f);     // eigentlich VA – als W angezeigt
+      uint32_t av = b.u(15), ai = b.u(11);
+      v.ac_v = av == 0x7FFF ? NAN : av * 0.01f;
+      v.ac_i = ai == 0x7FF ? NAN : ai * 0.1f;
+      v.power_w = v.ac_w;
+      v.bat_i = NAN;                   // DC-Strom sendet der Wechselrichter nicht
       return true;
     }
     case 0x04: {  // Orion Smart (DC/DC)
@@ -675,7 +690,7 @@ const char *victron_state_text(int s) {
     case 6: return "Lagerung";
     case 7: return "Ausgleichsladung";
     case 8: return "Durchleitung";
-    case 9: return "Wechselrichter";
+    case 9: return "Wechselrichter an";   // Zustand "Inverting" (nicht der Geraetename "Wechselrichter")
     case 10: return "Power Assist";
     case 11: return "Netzteil";
     case 245: return "Startet";

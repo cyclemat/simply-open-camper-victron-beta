@@ -407,7 +407,7 @@ class ScanCB : public NimBLEScanCallbacks {
     if (hymer_enabled() && ble_proto_on(BLE_P_HYMER) && hymer_on_adv(dev)) return;
     if (hobby_ble_needed() && hobby_on_adv(dev)) return;
     if (votronic_ble_needed() && votronic_on_adv(dev)) return;
-  if (shb_ble_needed() && shb_on_adv(dev)) return;   // HobbyConnect-Box
+    if (shb_ble_needed() && shb_on_adv(dev)) return;   // Shelly Gen2+ per Bluetooth (shelly_ble.cpp)
     bool truma = false;
     std::string mac = lower(dev->getAddress().toString());
     if (dev->haveManufacturerData()) {

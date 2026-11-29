@@ -2,6 +2,25 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.8 – 2026-11-29
+
+**Neu**
+- 🔌 **Phoenix Inverter Smart per Bluetooth** *(Beta, ungetestet)* – Victron-Datensatz 0x03 („Instant Readout“):
+  Kachel „Wechselrichter“ mit AC-Leistung (VA) und Zustand (Aus, Sparbetrieb/ECO, Wechselrichter an, Fehler), dazu
+  Batteriespannung, AC-Spannung und -Strom. Hinzufügen wie die anderen Victron-Geräte mit dem Schlüssel aus VictronConnect.
+  **Ein / Aus / ECO** schalten: Kachel 2 s drücken → drei Knöpfe. Wie beim Orion per kurzer Bluetooth-Verbindung mit der
+  PIN aus VictronConnect (ab Werk 000000, Knopf „PIN“ in der Weboberfläche).
+- 🔌 **Shelly per Bluetooth schalten** *(Beta, ungetestet)* – Shelly Plus/Pro/Gen3/Gen4 (z. B. Plus 1, Plus 2PM,
+  Plus Uni) ohne WLAN direkt per Bluetooth (Shelly-API „BLE RPC“, Passwort möglich). Weboberfläche → „Shelly per
+  Bluetooth“: einschalten, suchen, hinzufügen; ab Werk aus. Je Relais eine Kachel (Bernstein = an), kurz gedrückt halten
+  schaltet um; Leistung/Energie, wenn der Shelly misst. **Shelly Plus Uni:** zusätzlich eine Kachel mit Spannung,
+  Temperatur-/Feuchtefühlern (DS18B20/DHT22), Eingängen und Impulszähler. Stand alle 30 s, Befehle sofort; bis 8 Shellys.
+  Build-Schalter `-DWITH_SHELLY_BLE=0`.
+
+**Behoben**
+- Englisch: Die Wechselrichter-Kachel hieß „Inverting“ statt „Inverter“ (Gerätename und Zustand waren dasselbe Wort).
+  Der Zustand heißt jetzt „Wechselrichter an“ / „Inverting“.
+
 ## 0.2.7 – 2026-11-23
 
 **Neu**

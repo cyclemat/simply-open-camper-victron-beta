@@ -1,7 +1,7 @@
-# Fertige Firmware – Simple Open Camper Victron Edition (CYD 2,8" und Waveshare 7"), Version 0.2.7
+# Fertige Firmware – Simple Open Camper Victron Edition (CYD 2,8" und Waveshare 7") – CYD Version 0.2.8, Waveshare 7" Version 0.2.7
 
 Am einfachsten über den [⚡ Web-Flasher](https://cyclemat.github.io/simply-open-camper-victron-beta/). Die vorige Fassung
-(0.2.5) liegt in [`vorher/`](vorher/).
+liegt in [`vorher/`](vorher/) (CYD 0.2.7, Waveshare 7" 0.2.5).
 
 | Datei | Wofuer |
 |---|---|
@@ -13,5 +13,7 @@ Am einfachsten über den [⚡ Web-Flasher](https://cyclemat.github.io/simply-ope
 | [victron-display-ws7.bin](victron-display-ws7.bin) | **Waveshare 7"** (ESP32-S3), erstes Aufspielen per USB: komplett – `esptool.py --chip esp32s3 write_flash 0x0 victron-display-ws7.bin` (nur Deutsch) – **loescht die Einstellungen** |
 | [ota/victron-display-ws7.bin](ota/victron-display-ws7.bin) | **Waveshare 7"**: Update im Browser-Editor des Displays (Einstellungen → Info → Firmware aktualisieren) |
 
-Neu in 0.2.7 (Auszug): neuer Name, Orion XS/Smart bedienen (Ein/Aus, Ladestrom – Beta), Waveshare 7" mit Live-Ansicht.
+Neu in 0.2.8 (CYD, Auszug): Phoenix Inverter Smart per Bluetooth lesen und Ein/Aus/ECO schalten (Beta), Shelly
+Plus/Pro/Gen3/Gen4 per Bluetooth schalten inkl. Messwerte des Plus Uni (Beta).
+Neu in 0.2.7: neuer Name, Orion XS/Smart bedienen (Ein/Aus, Ladestrom – Beta), Waveshare 7" mit Live-Ansicht.
 Alles: [CHANGELOG.md](../CHANGELOG.md).

@@ -66,12 +66,14 @@ Rückmeldungen und Fotos sind sehr willkommen (siehe [Fehler und Wünsche](#-feh
 | 🌡️ **SwitchBot** *(Beta)* | Thermo-Hygrometer Meter, Meter Plus, Outdoor Meter per Bluetooth: Temperatur, Luftfeuchte, Batterie – **ungetestet** |
 | ⚖️ **Senso4s** *(Beta)* | Gasflaschen-Waage Basic/Plus per Bluetooth – Füllstand in % und kg – **ungetestet** |
 | 🛢️ **Mopeka** | Gasflaschen und Tanks per Bluetooth (Pro Check, Pro Plus, Pro Check Universal/H2O, Pro-200, TD40/TD200, Lippert BottleCheck, Check Standard/XL), bis zu 4 Sensoren |
-| 📶 **Victron Bluetooth** | SmartSolar, SmartShunt/BMV, Orion/DC-DC, Blue Smart/Phoenix Smart Ladegeräte – „Instant Readout“, auch ganz ohne Cerbo |
+| 📶 **Victron Bluetooth** | SmartSolar, SmartShunt/BMV, Orion/DC-DC, Blue Smart/Phoenix Smart Ladegeräte, Phoenix Inverter Smart *(Beta)* – „Instant Readout“, auch ganz ohne Cerbo |
 | 🔋 **Akkus per Bluetooth** | Super B, Power Quarry/Shentec, Daly/Bulltron, JBD/Xiaoxiang, CS-BATTERIES (Beta), JK-BMS, LiTime/Redodo/PowerQueen, Renogy, Eco-Worthy, ANT, Vatrer: Ladezustand, Spannung, Strom, Temperatur, Zellen – nur lesen |
 | ☀️ **Renogy per Bluetooth** | Laderegler (Rover/Wanderer/Adventurer mit BT-1/BT-2), DC-DC-Lader, Wechselrichter, Smart Shunt 300 – Solarleistung, Ladephase, Ertrag, Batterie – nur lesen |
 | 🔌 **Power Stations** (ungetestet) | Bluetti, Allpowers, Anker SOLIX, EcoFlow: Ladezustand, Leistung rein/raus – AC- und DC-Ausgang schaltbar |
 | 🎛️ **MultiPlus steuern** | Netzstrom-Begrenzung (− / +) und Schalter (Ein, Aus, Nur Laden, Nur Wechselrichter); eigenständige Ladegeräte: Begrenzung und Ein/Aus |
 | 🔌 **Orion bedienen** *(Beta)* | Orion XS / Orion Smart **ein- und ausschalten** und den **Ladestrom (max.)** einstellen – direkt per Bluetooth (PIN aus VictronConnect) oder über den Cerbo GX (Ein/Aus) – **ungetestet** |
+| 🔌 **Phoenix Inverter bedienen** *(Beta)* | Phoenix Inverter Smart **Ein / Aus / ECO** – direkt per Bluetooth (PIN aus VictronConnect) – **ungetestet** |
+| 💡 **Shelly per Bluetooth** *(Beta)* | Shelly Plus/Pro/Gen3/Gen4 **schalten** ohne WLAN (bis 8 Geräte); **Plus Uni** mit Spannung, Temperatur, Feuchte und Eingängen – ab Werk aus – **ungetestet** |
 | 🧩 **Nur echte Werte** | Kacheln entstehen automatisch – nur für Geräte, die wirklich Werte liefern. Keine leeren Kacheln |
 | 🚦 **Ampel-LED** | Die RGB-LED auf der Rückseite zeigt Batterie oder Gas: bis 10 % rot, bis 50 % orange, darüber grün |
 | 👆 **Bedienung** | 4 oder 2 Kacheln pro Seite, Wischen zum Blättern, Antippen zum Bedienen, Dimmen nach Wunsch |
@@ -427,7 +429,8 @@ bleibt das Log auch über einen Absturz oder Neustart hinweg erhalten; Waveshare
 
 **Simple Open Camper – Victron Edition**: lean firmware for the ESP32-2432S028R "Cheap Yellow Display" ([buy on Amazon](https://link.amazon/B00jjmvuF)) and the Waveshare 7" – shows all Victron values, gas levels and batteries as tiles –
 from a Cerbo GX via WiFi (MQTT on LAN, auto-discovery, optional), from Victron devices via Bluetooth (Instant
-Readout) and from Truma LevelControl and Mopeka gas/tank sensors via Bluetooth; SuperSense and Simarine STRx tank sensors (open or with the sensor's own key, no app key needed), Ruuvi and SwitchBot climate sensors as untested beta. Tap a
+Readout, incl. Phoenix Inverter Smart as beta – on/off/ECO via Bluetooth with the VictronConnect PIN); Shelly Plus/Pro/Gen3/Gen4 relays can be switched via Bluetooth
+(beta, off by default), the Shelly Plus Uni also shows voltage, temperature/humidity and inputs and from Truma LevelControl and Mopeka gas/tank sensors via Bluetooth; SuperSense and Simarine STRx tank sensors (open or with the sensor's own key, no app key needed), Ruuvi and SwitchBot climate sensors as untested beta. Tap a
 tile to set the MultiPlus input current limit and mode; Orion XS/Smart can be switched on/off and their maximum charging
 current set (beta, via Bluetooth with the VictronConnect PIN, default 000000, or on/off via the Cerbo GX). Note: the
 Instant Readout key only reads values; switching needs the Bluetooth pairing PIN (only enter it if you changed it in

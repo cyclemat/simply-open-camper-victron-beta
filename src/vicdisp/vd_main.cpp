@@ -28,6 +28,7 @@
 #include "../devsetup.h"
 #include "../gx_find.h"
 #include "../bms.h"
+#include "../shelly_ble.h"
 
 #include "../soc_version.h"
 #include "../dbglog.h"
@@ -480,9 +481,51 @@ void h_state() {
       if (!isnan(v.bat_i)) o["i"] = v.bat_i;
       if (v.kind == VIC_SOLAR && !isnan(v.pv_w)) o["pv"] = v.pv_w;
       if (v.kind == VIC_SHUNT && !isnan(v.soc)) o["soc"] = v.soc;
+      if (v.kind == VIC_INVERTER && !isnan(v.ac_w)) o["ac"] = v.ac_w;
       if (v.state >= 0) o["state_text"] = tr(victron_state_text(v.state));
     }
   }
+#if WITH_SHELLY_BLE
+  JsonObject sh = d["shelly"].to<JsonObject>();
+  sh["on"] = shb_enabled();
+  sh["scanning"] = shb_searching();
+  sh["max"] = SHB_MAX;
+  JsonArray sl = sh["devices"].to<JsonArray>();
+  for (auto &x : shb_list()) {
+    JsonObject o = sl.add<JsonObject>();
+    o["mac"] = x.mac;
+    o["name"] = x.name;
+    o["model"] = x.model;
+    o["status"] = tr_parts(x.status);
+    o["online"] = x.online;
+    o["age"] = x.age_s;
+    o["pw"] = x.has_pw;
+    o["auth"] = x.auth;
+    JsonArray ch = o["ch"].to<JsonArray>();
+    for (auto &c : x.ch) {
+      JsonObject co = ch.add<JsonObject>();
+      co["c"] = c.comp;
+      if (c.known) co["on"] = c.on;
+      if (!isnan(c.power)) co["w"] = c.power;
+    }
+    JsonArray se = o["sens"].to<JsonArray>();
+    for (auto &s : x.sens) {
+      JsonObject so = se.add<JsonObject>();
+      so["c"] = s.comp;
+      so["k"] = std::string(1, s.kind);
+      so["v"] = s.val;
+    }
+  }
+  JsonArray sf = sh["found"].to<JsonArray>();
+  for (auto &f : shb_found()) {
+    JsonObject o = sf.add<JsonObject>();
+    o["mac"] = f.mac;
+    o["name"] = f.name;
+    o["type"] = f.type;
+    o["rssi"] = f.rssi;
+    o["configured"] = f.configured;
+  }
+#endif
   JsonArray vf = vi["found"].to<JsonArray>();
   for (auto &f : victron_found()) {
     JsonObject o = vf.add<JsonObject>();
@@ -603,6 +646,33 @@ void h_victron() {
   }
   send_ok();
 }
+
+#if WITH_SHELLY_BLE
+// Shelly per Bluetooth: {"on":bool} | {"scan":true} | {"add":{mac,type,name,pw}} | {"remove":mac} | {"rename":{mac,name}}
+// | {"pw":{mac,pw}} | {"switch":{key,on}} (on fehlt = umschalten)
+void h_shelly() {
+  JsonDocument d;
+  if (!body(d)) return;
+  if (d["on"].is<bool>()) shb_set_enabled(d["on"]);
+  if (d["scan"] | false) {
+    if (!shb_enabled()) shb_set_enabled(true);
+    shb_search(120000);
+  }
+  if (!d["add"].isNull()) {
+    std::string err = shb_add(d["add"]["mac"] | "", d["add"]["type"] | 0, d["add"]["name"] | "", d["add"]["pw"] | "");
+    if (!err.empty()) return send_err(err.c_str());
+  }
+  if (d["remove"].is<const char *>()) shb_remove(d["remove"].as<const char *>());
+  if (!d["rename"].isNull()) shb_rename(d["rename"]["mac"] | "", d["rename"]["name"] | "");
+  if (!d["pw"].isNull()) shb_set_password(d["pw"]["mac"] | "", d["pw"]["pw"] | "");
+  if (!d["switch"].isNull()) {
+    std::string key = d["switch"]["key"] | "";
+    if (d["switch"]["on"].is<bool>()) shb_set_on(key, d["switch"]["on"]);
+    else shb_toggle(key);
+  }
+  send_ok();
+}
+#endif
 
 void h_config() {
   JsonDocument d;
@@ -736,6 +806,9 @@ void web_begin() {
   s_srv.on("/api/config", HTTP_POST, devsetup::guard(h_config));
   s_srv.on("/api/wifiscan", HTTP_GET, devsetup::guard(h_wifiscan));
   s_srv.on("/api/victron", HTTP_POST, devsetup::guard(h_victron));
+#if WITH_SHELLY_BLE
+  s_srv.on("/api/shelly", HTTP_POST, devsetup::guard(h_shelly));
+#endif
   s_srv.on("/api/truma", HTTP_POST, devsetup::guard(h_truma));
   s_srv.on("/api/mopeka", HTTP_POST, devsetup::guard(h_mopeka));
 #if WITH_BMS
@@ -792,6 +865,7 @@ void setup() {
   victron_begin();   // gespeicherte Bluetooth-Geraete
   mopeka_begin();    // Mopeka-Tanksensoren (Werbepakete, laeuft ueber den Bluetooth-Verteiler truma.cpp)
   bms_begin();       // Akkus mit BMS (Super B …): gespeicherte Geraete, Verbindung macht der Bluetooth-Task
+  shb_begin();       // Shelly per Bluetooth (ab Werk aus): gespeicherte Geraete, Verbindung macht der Bluetooth-Task
   truma_begin();     // Bluetooth-Task: Truma LevelControl + Victron + Akkus, startet den Funk erst bei Bedarf
   sat_display_begin();
   if (sat_display_reset_requested()) {   // beim Einschalten 10 s gedrueckt: Passwort zuruecksetzen

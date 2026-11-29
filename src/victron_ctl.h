@@ -1,8 +1,10 @@
-// Victron per Bluetooth BEDIENEN (Beta): Orion Smart / Orion XS ein- und ausschalten, maximalen Ladestrom einstellen.
+// Victron per Bluetooth BEDIENEN (Beta): Orion Smart / Orion XS ein- und ausschalten, maximalen Ladestrom einstellen;
+// Phoenix Inverter Smart ein, aus, ECO.
 // Die Werte selbst kommen weiter aus "Instant Readout" (victron.cpp). Zum Schalten verbindet sich das Panel kurz mit dem
 // Geraet (VictronConnect-Protokoll: Dienst 306b0001-…, Kopplung mit der PIN aus VictronConnect, ab Werk 000000),
 // schreibt das Register und trennt wieder. Register wie im offiziellen VE.Direct-Dokument "Orion XS HEX protocol":
 // 0x0200 Geraetemodus (1 an, 4 aus), 0xEDF0 maximaler Ladestrom (0,1 A, dauerhaft gespeichert).
+// Phoenix Inverter (VE.Direct "Phoenix Inverter HEX protocol"): 0x0200 Geraetemodus 2 an, 4 aus, 5 ECO (0xFD Ruhezustand).
 // Eigene Umsetzung nach Protokollwissen aus vvvrrooomm/victron und Prinsessen/victron-ble-openhab (ohne Lizenz).
 #pragma once
 #include <stdint.h>
@@ -22,10 +24,10 @@
 class NimBLEAdvertisedDevice;
 
 #if WITH_VICTRON_CTL
-bool vctl_supported(uint8_t record);                      // Orion Smart (0x04), Orion XS (0x0F)
+bool vctl_supported(uint8_t record);                      // Orion Smart (0x04), Orion XS (0x0F), Phoenix Inverter (0x03)
 void vctl_on_adv(const std::string &mac, uint8_t addr_type);   // Adresstyp merken (Bluetooth-Scan)
 void vctl_fill(VictronInfo &v);                          // Schalter/Begrenzung in die Kachel eintragen
-bool vctl_set_mode(const std::string &mac, int mode);     // 1 an, 4 aus
+bool vctl_set_mode(const std::string &mac, int mode);     // Orion 1 an, 4 aus; Wechselrichter 2 an, 4 aus, 5 ECO
 bool vctl_set_limit(const std::string &mac, float amps);  // maximaler Ladestrom
 void vctl_refresh(const std::string &mac);                // Stand lesen (Detailfenster offen), hoechstens alle 60 s
 std::string vctl_pin(const std::string &mac);

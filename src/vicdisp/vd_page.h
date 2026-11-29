@@ -118,6 +118,13 @@ button.p{background:var(--ac);border-color:var(--ac);color:#fff}button.d{color:v
 <div class="row" style="margin-top:8px"><button id="bViScan" style="flex:none">Geräte suchen</button></div>
 <div id="viFound"></div></div>
 
+<div class="card" id="shCard" style="display:none"><h2>Shelly per Bluetooth (Beta)</h2>
+<p class="hint">Shelly Plus/Pro/Gen3/Gen4 (z. B. Plus 1, Plus 2PM, Plus Uni) ohne WLAN direkt per Bluetooth schalten. Bluetooth muss am Shelly an sein (Shelly-App → Einstellungen → Bluetooth). Das Display verbindet sich alle 30 s kurz und liest den Stand, Schaltbefehle gehen sofort raus. Kachel kurz gedrückt halten = umschalten. Beim Plus Uni kommen Spannung, Temperatur- und Feuchtefühler und die Eingänge dazu.</p>
+<label class="ck"><input type="checkbox" id="shOn">Shelly per Bluetooth einschalten</label>
+<div id="shList"></div>
+<div class="row" style="margin-top:8px"><button id="bShScan" style="flex:none">Shellys suchen</button></div>
+<div id="shFound"></div></div>
+
 <div class="card"><h2>Ampel-LED (Rückseite)</h2>
 <p class="hint">Die farbige LED auf der Rückseite zeigt einen Füllstand: bis 10 % rot, bis 50 % orange, darüber grün. Ohne Messwert bleibt sie aus.</p>
 <label class="f"><span>LED zeigt</span><select id="ledMode"><option value="1">Automatisch (Batterie, sonst Gas)</option><option value="2">Batterie (Ladezustand)</option><option value="3">Gas (leerste Flasche)</option><option value="0">Aus</option></select></label>
@@ -181,7 +188,7 @@ function render(){
  $('#chips').innerHTML=c.map(x=>`<span class="chip ${x[0]}">${esc(x[1])}</span>`).join('');
  $('#cbStatus').textContent=(S.cerbo.connected?'Verbunden mit '+S.cerbo.host:S.cerbo.host?'Adresse '+S.cerbo.host+' – '+(S.cerbo.status||'nicht verbunden'):'Noch keine Adresse.')+(S.cerbo.find?' · '+S.cerbo.find:'');
  $('#fwInfo').textContent='Version '+S.fw+', freier Speicher '+Math.round(S.heap/1024)+' KB, läuft seit '+Math.round(S.uptime/60)+' Min.'+(S.upd_slot?(S.upd_ok?' · Updater vorhanden':' · Updater fehlt (einmal per USB aufspielen)'):' · alte Speicheraufteilung (einmal per USB neu aufspielen)');$('#bUpd').disabled=!S.upd_ok;
- if(document.activeElement&&document.activeElement.closest('#viList,#trList,#bmList,#snList,#htList,#mpList'))return;
+ if(document.activeElement&&document.activeElement.closest('#viList,#trList,#bmList,#snList,#htList,#mpList,#shList'))return;
  const T=S.truma;
  $('#trList').innerHTML=T.sensors.length?T.sensors.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-trn="${x.mac}" maxlength="32">
   <div class="v">${x.has?x.percent+' % · '+num(x.kg,1,'kg')+' · Akku '+x.battery+' % · '+age(x.age):esc(x.status)}${x.busy?' · misst …':''} · <span class="mono">${x.mac}</span></div></div>
@@ -216,10 +223,20 @@ function render(){
   $('#bmLog').textContent=(B.log||[]).join('\n')||'–'}
  const V=S.victron;
  $('#viList').innerHTML=V.devices.length?V.devices.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-vin="${x.mac}" maxlength="32">
-  <div class="v">${esc(x.kind_text)} · ${x.has?[x.pv!=null?num(x.pv,0,'W'):'',x.soc!=null?num(x.soc,0,'%'):'',num(x.v,2,'V'),num(x.i,1,'A'),x.state_text||''].filter(Boolean).join(' · '):esc(x.status)} · <span class="mono">${x.mac}</span></div></div>
+  <div class="v">${esc(x.kind_text)} · ${x.has?[x.pv!=null?num(x.pv,0,'W'):'',x.soc!=null?num(x.soc,0,'%'):'',x.ac!=null?num(x.ac,0,'W AC'):'',num(x.v,2,'V'),num(x.i,1,'A'),x.state_text||''].filter(Boolean).join(' · '):esc(x.status)} · <span class="mono">${x.mac}</span></div></div>
   ${x.pin!=null?`<button data-vip="${x.mac}" data-pin="${x.pin}">PIN</button>`:''}<button data-vik="${x.mac}">Schlüssel</button><button class="d" data-vir="${x.mac}">Entfernen</button></div>`).join(''):'<p class="hint">Noch kein Gerät eingerichtet.</p>';
  $('#bViScan').disabled=V.scanning||V.devices.length>=V.max;$('#bViScan').textContent=V.scanning?'Suche läuft …':'Geräte suchen';
  $('#viFound').innerHTML=V.scanning||V.found.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(V.found.length?V.found.map((f,i)=>`<div class="dev"><div class="t">${esc(f.name||'Victron')} <span class="mono">${f.mac}</span><div class="v">Signal ${sig(f.rssi)}${f.configured?', eingerichtet':''}</div></div><button data-via="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`).join(''):'<p class="hint">Noch nichts gefunden …</p>'):'';
+ const H=S.shelly;$('#shCard').style.display=H?'':'none';
+ if(H){$('#shOn').checked=H.on;
+  const shc=c=>{const i=+c.split(':')[1]+1;return c.startsWith('light')?'Licht '+i:'Relais '+i};
+  const shs=s=>{const i=+s.c.split(':')[1];return s.k=='V'?num(s.v,2,'V'):s.k=='T'?num(s.v,1,'°C'):s.k=='H'?num(s.v,0,'% rF'):s.k=='P'?num(s.v,0,'%'):s.k=='C'?'Impulse '+Math.round(s.v):'Eingang '+(i+1)+(s.v?' an':' aus')};
+  $('#shList').innerHTML=H.devices.length?H.devices.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-shn="${x.mac}" maxlength="32">
+  <div class="v">${esc(x.model||'Shelly')} · ${x.online?'verbunden '+age(x.age):esc(x.status||'noch keine Verbindung')}${x.sens.length?' · '+x.sens.map(shs).join(' · '):''} · <span class="mono">${x.mac}</span></div>
+  <div class="row" style="margin-top:6px">${x.ch.map(c=>`<button data-shs="shb:${x.mac}#${c.c}" style="flex:none${c.on?';background:var(--warn);border-color:var(--warn);color:#1E1206':''}">${shc(c.c)}: ${c.on==null?'–':c.on?'An':'Aus'}${c.w!=null?' · '+num(c.w,c.w<10?1:0,'W'):''}</button>`).join('')}</div></div>
+  <button data-shp="${x.mac}">${x.pw?'Passwort ändern':'Passwort'}</button><button class="d" data-shr="${x.mac}">Entfernen</button></div>`).join(''):'<p class="hint">Noch kein Shelly eingerichtet.</p>';
+  $('#bShScan').disabled=H.scanning||H.devices.length>=H.max;$('#bShScan').textContent=H.scanning?'Suche läuft …':'Shellys suchen';
+  $('#shFound').innerHTML=H.scanning||H.found.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(H.found.length?H.found.map((f,i)=>`<div class="dev"><div class="t">${esc(f.name||'Shelly')} <span class="mono">${f.mac}</span><div class="v">Signal ${sig(f.rssi)}${f.configured?', eingerichtet':''}</div></div><button data-sha="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`).join(''):'<p class="hint">Noch nichts gefunden …</p>'):''}
 }
 const MODES=[[[3,'Ein'],[4,'Aus'],[1,'Nur Laden'],[2,'Nur Wechselrichter']],[[1,'Ein'],[4,'Aus']]];
 function renderCtl(){if(document.activeElement&&document.activeElement.closest('#cbCtl'))return;
@@ -287,6 +304,8 @@ $('#trInt').onchange=e=>act('/api/truma',{interval:+e.target.value},'Gespeichert
 $('#bTrScan').onclick=()=>act('/api/truma',{scan:true},'Suche gestartet – jetzt am Sensor die Taste drücken.');
 $('#bTrMeasure').onclick=()=>act('/api/truma',{measure:''},'Messung gestartet.');
 $('#bViScan').onclick=()=>act('/api/victron',{scan:true},'Suche gestartet (3 Minuten).');
+$('#bShScan').onclick=()=>act('/api/shelly',{scan:true},'Suche gestartet (2 Minuten).');
+$('#shOn').onchange=()=>act('/api/shelly',{on:$('#shOn').checked},$('#shOn').checked?'Shelly per Bluetooth an.':'Shelly per Bluetooth aus.');
 $('#bMpScan').onclick=()=>act('/api/mopeka',{scan:true},'Suche gestartet – jetzt am Sensor die Sync-Taste drücken.');
 const mpTank=mac=>{const x=S.mopeka.sensors.find(s=>s.mac==mac);if(!x)return;const v=a=>{const e=document.querySelector(`[data-${a}="${mac}"]`);return e?+e.value:null};
  const t=+document.querySelector(`[data-mpt="${mac}"]`).value;act('/api/mopeka',{tank:{mac,tank:t,empty:v('mpe')??x.empty,full:v('mpf')??x.full,cap:v('mpc')??x.cap}},'Gespeichert.')};
@@ -294,6 +313,7 @@ $('#bBmScan').onclick=$('#bSnScan').onclick=$('#bHtScan').onclick=()=>act('/api/
 $('#bEfLogin').onclick=()=>{const m=$('#efMail').value.trim(),w=$('#efPw').value;if(!m||!w)return toast('E-Mail und Passwort eingeben.',true);act('/api/bms',{ef_login:{email:m,password:w}},'Anmeldung läuft …');$('#efPw').value=''};
 document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
  if(d.vin)act('/api/victron',{rename:{mac:d.vin,name:t.value}},'Name gespeichert.');
+ if(d.shn)act('/api/shelly',{rename:{mac:d.shn,name:t.value}},'Name gespeichert.');
  if(d.trn)act('/api/truma',{rename:{mac:d.trn,name:t.value}},'Name gespeichert.');
  if(d.mpn)act('/api/mopeka',{rename:{mac:d.mpn,name:t.value}},'Name gespeichert.');
  if(d.mpt||d.mpe||d.mpf||d.mpc)mpTank(d.mpt||d.mpe||d.mpf||d.mpc);
@@ -302,6 +322,10 @@ document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
 });
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.vir&&confirm('Gerät entfernen?'))act('/api/victron',{remove:d.vir});
+ if(d.shr&&confirm('Shelly entfernen?'))act('/api/shelly',{remove:d.shr});
+ if(d.shs)act('/api/shelly',{switch:{key:d.shs}},'Wird geschaltet …');
+ if(d.shp){const p=prompt('Passwort des Shelly (wie in der Shelly-App, leer = keins)');if(p!==null)act('/api/shelly',{pw:{mac:d.shp,pw:p}},'Passwort gespeichert.')}
+ if(d.sha){const f=S.shelly.found[+d.sha];const n=prompt('Name, z. B. „Wasserpumpe“',f.name||'Shelly');if(n!=null){const p=prompt('Passwort des Shelly (leer lassen, wenn keins gesetzt ist)','');act('/api/shelly',{add:{mac:f.mac,type:f.type,name:n,pw:p||''}},'Eingerichtet – erste Verbindung folgt gleich.')}}
  if(d.trm)act('/api/truma',{measure:d.trm},'Messung gestartet.');
  if(d.trr&&confirm('Sensor entfernen?'))act('/api/truma',{remove:d.trr});
  if(d.mpr&&confirm('Sensor entfernen?'))act('/api/mopeka',{remove:d.mpr});

@@ -27,12 +27,19 @@ struct ShbChannel {
   int bri = -1;              // Licht: 0..100
   float power = NAN, energy = NAN;   // W, kWh
 };
+// Messwerte (Shelly Plus Uni, Plus Add-on): Spannung, Temperatur, Feuchte, Eingaenge, Impulszaehler
+struct ShbSensor {
+  std::string comp;          // "voltmeter:100", "temperature:101", "humidity:100", "input:0", "input:2"
+  char kind = 0;             // 'V' Volt, 'T' °C, 'H' % rF, 'I' Eingang (val 0/1), 'C' Impulse, 'P' Analogeingang %
+  float val = NAN;
+};
 struct ShbInfo {
   std::string mac, name, model, status;
   bool has_pw = false, auth = false, online = false;
   int32_t age_s = -1;        // seit letzter Antwort
   int rssi = 0;
   std::vector<ShbChannel> ch;
+  std::vector<ShbSensor> sens;
 };
 struct ShbFound {
   std::string mac, name;

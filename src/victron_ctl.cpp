@@ -1,4 +1,4 @@
-// Victron per Bluetooth bedienen (Orion Smart / Orion XS) – siehe victron_ctl.h.
+// Victron per Bluetooth bedienen (Orion Smart / Orion XS, Phoenix Inverter Smart) – siehe victron_ctl.h.
 // Ablauf je Auftrag (im Bluetooth-Task, Scan pausiert): verbinden, mit PIN koppeln, Kanaele abonnieren, Startfolge
 // (wie VictronConnect), Register schreiben bzw. lesen, Antwort abwarten, trennen.
 // Nachrichten (CBOR-artig): lesen  05 00 81 19 <Reg hi> <Reg lo>
@@ -24,13 +24,14 @@ const char *CH_INIT = "306b0002-b081-4037-83dc-e59fcc3cdfd0";   // Start und Leb
 const char *CH_CMD = "306b0003-b081-4037-83dc-e59fcc3cdfd0";    // Befehle und Registerwerte
 const char *CH_BULK = "306b0004-b081-4037-83dc-e59fcc3cdfd0";   // gesammelte Registerwerte
 
-const uint16_t REG_MODE = 0x0200;    // 1 an, 4 aus (0/4 aus, 1/3 an)
+const uint16_t REG_MODE = 0x0200;    // Orion 1 an, 4 aus (0/4 aus, 1/3 an); Wechselrichter 2 an, 4 aus, 5 ECO
 const uint16_t REG_IMAX = 0xEDF0;    // maximaler Ladestrom, 0,1 A
 const uint32_t REFRESH_MS = 60000;   // Stand hoechstens so oft lesen
 const uint32_t OPT_MS = 90000;       // eigener Schaltbefehl gilt so lange vor dem Werbepaket
 
 struct St {
   uint8_t type = 0;          // Adresstyp aus dem Scan
+  bool inv = false;          // Phoenix Inverter (Datensatz 0x03): Ein/Aus/ECO, kein Ladestrom
   int mode = -1;             // zuletzt gelesen/geschrieben
   uint32_t mode_ms = 0;
   float limit = NAN;         // A
@@ -148,6 +149,12 @@ bool wait_reg(uint16_t reg, uint32_t &val, uint32_t ms, NimBLERemoteCharacterist
   return false;
 }
 
+// Gelesenen Geraetemodus vereinheitlichen: Orion 1/4, Wechselrichter 2/4/5 (Ruhezustand und Unbekanntes = aus)
+int norm_mode(bool inv, uint32_t v) {
+  if (inv) return v == 2 ? 2 : v == 5 ? 5 : 4;
+  return (v == 0 || v == 4) ? 4 : 1;
+}
+
 void set_status(const std::string &mac, const std::string &t) {
   Lock l;
   s_st[mac].status = t;
@@ -156,7 +163,7 @@ void set_status(const std::string &mac, const std::string &t) {
 }   // namespace
 
 // ---------------------------------------------------------------- oeffentlich
-bool vctl_supported(uint8_t record) { return record == 0x04 || record == 0x0F; }
+bool vctl_supported(uint8_t record) { return record == 0x04 || record == 0x0F || record == 0x03; }
 
 void vctl_on_adv(const std::string &mac, uint8_t addr_type) {
   Lock l;
@@ -168,10 +175,23 @@ void vctl_on_adv(const std::string &mac, uint8_t addr_type) {
 void vctl_fill(VictronInfo &v) {
   if (!vctl_supported(v.record) || v.gx || v.bms) return;
   Lock l;
-  const St *s = nullptr;
+  St *s = nullptr;
   auto it = s_st.find(v.mac);
   if (it != s_st.end()) s = &it->second;
+  bool inv = v.record == 0x03;
+  if (inv && !s) s = &s_st[v.mac];   // Art merken, bevor ein Auftrag kommt
+  if (s) s->inv = inv;
   v.can_mode = true;
+  if (inv) {   // Wechselrichter: Ein (2) / Aus (4) / ECO (5)
+    v.mode_set = 2;
+    if (s->mode >= 0 && millis() - s->mode_ms < OPT_MS) v.mode = s->mode;   // eigener Befehl / frisch gelesen
+    else if (!v.has) v.mode = s->mode;
+    else if (v.state == 0) v.mode = 4;   // Zustand aus dem Werbepaket: Aus
+    else if (v.state == 1) v.mode = 5;   // Sparbetrieb = ECO sucht Last
+    else v.mode = s->mode == 5 ? 5 : 2;  // laeuft: ECO mit Last sieht aus wie Ein – zuletzt gelesenen Stand behalten
+    if (!s->status.empty() && v.status == "OK") v.status = s->status;
+    return;
+  }
   v.mode_set = 1;   // Ein (1) / Aus (4)
   if (s && s->mode >= 0 && millis() - s->mode_ms < OPT_MS) v.mode = s->mode;
   else if (v.has) v.mode = (v.off_reason & 0x04) ? 4 : 1;   // Abschaltgrund "Soft power switch" = ausgeschaltet
@@ -196,13 +216,14 @@ static bool queue(const Job &j) {
 }
 
 bool vctl_set_mode(const std::string &mac, int mode) {
-  if (mode != 1 && mode != 4) return false;
   Job j;
   j.mac = mac;
-  j.mode = mode;
   {
     Lock l;
     St &s = s_st[mac];
+    if (s.inv && (mode == 1 || mode == 3)) mode = 2;   // "Ein" in Orion-/MultiPlus-Form (aeltere Zusatzdisplays)
+    if (s.inv ? (mode != 2 && mode != 4 && mode != 5) : (mode != 1 && mode != 4)) return false;
+    j.mode = mode;
     s.mode = mode;   // gleich anzeigen, die Rueckmeldung bestaetigt
     s.mode_ms = millis();
     s.status = tr("Wird geschaltet …");
@@ -278,13 +299,18 @@ bool vctl_want_connect() {
 void vctl_connect_now() {
   Job j;
   uint8_t type = 0;
+  bool inv = false;
   {
     Lock l;
     if (s_jobs.empty()) return;
     j = s_jobs.front();
     s_jobs.pop_front();
     auto it = s_st.find(j.mac);
-    if (it != s_st.end()) type = it->second.type;
+    if (it != s_st.end()) {
+      type = it->second.type;
+      inv = it->second.inv;
+    }
+    if (inv) j.limit = NAN;   // Wechselrichter hat keinen Ladestrom
     s_rx.clear();
     s_cur_mac = j.mac;
   }
@@ -353,7 +379,7 @@ void vctl_connect_now() {
       if (wait_reg(REG_MODE, v, 2500, ci)) {
         logf("%s: Modus %lu bestaetigt", j.mac.c_str(), (unsigned long)v);
         Lock l;
-        s_st[j.mac].mode = (v == 0 || v == 4) ? 4 : 1;
+        s_st[j.mac].mode = norm_mode(inv, v);
         s_st[j.mac].mode_ms = millis();
       } else {
         done = false;
@@ -386,16 +412,18 @@ void vctl_connect_now() {
       s_rx.erase(REG_IMAX);
     }
     wr(cc, RM, sizeof(RM));
-    vTaskDelay(pdMS_TO_TICKS(150));
-    wr(cc, RI, sizeof(RI));
+    if (!inv) {
+      vTaskDelay(pdMS_TO_TICKS(150));
+      wr(cc, RI, sizeof(RI));
+    }
     uint32_t vm = 0, vi = 0;
     bool gm = wait_reg(REG_MODE, vm, 2000, ci);
-    bool gi = wait_reg(REG_IMAX, vi, 1500, ci);
+    bool gi = !inv && wait_reg(REG_IMAX, vi, 1500, ci);
     {
       Lock l;
       St &s = s_st[j.mac];
       if (gm) {
-        s.mode = (vm == 0 || vm == 4) ? 4 : 1;
+        s.mode = norm_mode(inv, vm);
         s.mode_ms = millis();
       }
       if (gi) s.limit = (vi & 0xFFFF) / 10.0f;

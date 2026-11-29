@@ -27,6 +27,7 @@
 #include "../victron_ctl.h"
 #include "../victron.h"
 #include "../bms.h"
+#include "../shelly_ble.h"
 #if WITH_CERBO
 #include "../cerbo.h"
 #endif
@@ -219,6 +220,7 @@ struct Item {
   std::string ctl;   // Cerbo-Schluessel, wenn ueber den GX einstellbar (Bedienfenster beim Antippen)
   bool ract = false;      // Zusatzdisplay: Antippen schaltet ueber das Hauptpanel
   uint32_t lit_rgb = 0;   // Zusatzdisplay: Lichtfarbe einer eingeschalteten Kachel (0 = Bernstein)
+  std::string shb;        // Shelly per Bluetooth: Schluessel "shb:<mac>#switch:0" (Antippen schaltet um)
 };
 
 #if SAT_VICTRON_ONLY
@@ -545,6 +547,51 @@ static void collect_raw(ItemList &s_items) {
 #endif
     s_items.push_back(vic_item(v, "v:" + v.mac));
   }
+#if WITH_SHELLY_BLE
+  // Shelly per Bluetooth: je Relais/Licht eine Kachel (erst nach der ersten Verbindung), dazu die Messwerte (Plus Uni)
+  {
+    std::vector<ControlView> cv;
+    shb_all(cv);
+    for (auto &c : cv) {
+      Item it;
+      it.key = "s:" + c.key;
+      it.name = c.name;
+      it.icon = c.kind == CTL_LIGHT ? ICON_BULB : ICON_POWER;
+      it.shb = c.key;
+      it.on = c.online && c.known && c.on;
+      it.value = !c.known ? std::string("–") : std::string(c.on ? tr("An") : tr("Aus"));
+      if (!c.info.empty()) it.value += "  ·  " + c.info;
+      it.accent = c.online ? C_AMBER : C_TEXT3;
+      s_items.push_back(it);
+    }
+  }
+  for (auto &x : shb_list()) {
+    if (x.sens.empty()) continue;
+    Item it;
+    it.key = "s:" + x.mac + "#sens";
+    it.name = x.name.empty() ? std::string("Shelly") : x.name;
+    bool temp = false;
+    std::string v;
+    for (auto &s : x.sens) {
+      std::string t;
+      int n = atoi(s.comp.c_str() + s.comp.find(':') + 1);
+      switch (s.kind) {
+        case 'V': t = num(s.val, 2, "V"); break;
+        case 'T': t = num(s.val, 1, "°C"); temp = true; break;
+        case 'H': t = num(s.val, 0, "%"); break;
+        case 'P': t = num(s.val, 0, "%"); break;
+        case 'C': t = std::to_string((long)lroundf(s.val)); break;
+        case 'I': t = std::string(tr("Eingang")) + " " + std::to_string(n + 1) + " " + (s.val > 0.5f ? tr("an") : tr("aus")); break;
+      }
+      if (t.empty()) continue;
+      v += (v.empty() ? "" : "  ·  ") + t;
+    }
+    it.value = v.empty() ? std::string("–") : v;
+    it.icon = temp ? ICON_THERMO : ICON_LIGHTNING;
+    it.accent = x.online ? C_BLUE : C_TEXT3;
+    s_items.push_back(it);
+  }
+#endif
 }
 
 static int page_cnt(int p);
@@ -617,8 +664,9 @@ static int pages() {
 struct PopV {
   std::string name;
   bool dcdc = false;      // Orion: "Ladestrom (max.)" 1–50 A statt Netzstrom-Begrenzung
+  bool bt = false;        // direkt per Bluetooth (victron_ctl): Stand beim Oeffnen lesen
   bool can_limit = false, can_mode = false;
-  uint8_t mode_set = 0;   // 0 MultiPlus, 1 Ladegeraet
+  uint8_t mode_set = 0;   // 0 MultiPlus, 1 Ladegeraet/Orion, 2 Wechselrichter (Ein/Aus/ECO)
   int mode = -1;
   float limit = NAN;
 };
@@ -638,6 +686,7 @@ static bool pop_get(const std::string &key, PopV &p) {
   if (!victron_get(key, v) || (!v.can_limit && !v.can_mode)) return false;
   p.name = v.mode_set == 0 ? std::string("MultiPlus") : v.name;
   p.dcdc = v.kind == VIC_DCDC;
+  p.bt = key.rfind(VICTRON_KEY_PREFIX, 0) == 0;
   p.can_limit = v.can_limit;
   p.can_mode = v.can_mode;
   p.mode_set = v.mode_set;
@@ -751,7 +800,7 @@ static void pop_open(const std::string &key) {
   s_pop_dcdc = v.dcdc;
   s_pop_val = v.limit;
 #if !SAT_REMOTE
-  if (v.dcdc && key.rfind(VICTRON_KEY_PREFIX, 0) == 0) vctl_refresh(key.substr(strlen(VICTRON_KEY_PREFIX)));   // Stand lesen
+  if (v.bt) vctl_refresh(key.substr(strlen(VICTRON_KEY_PREFIX)));   // Orion/Wechselrichter: Stand lesen
 #endif
   s_pop_send_ms = s_pop_edit_ms = 0;
   s_pop = lv_obj_create(lv_scr_act());
@@ -784,12 +833,15 @@ static void pop_open(const std::string &key) {
     static const int MP_VAL[4] = {3, 4, 1, 2};
     static const char *CH_TXT[2] = {"Ein", "Aus"};
     static const int CH_VAL[2] = {1, 4};
-    s_pop_nm = v.mode_set == 0 ? 4 : 2;
+    static const char *IV_TXT[3] = {"Ein", "Aus", "ECO"};   // Wechselrichter per Bluetooth
+    static const int IV_VAL[3] = {2, 4, 5};
+    const char *const *txt = v.mode_set == 0 ? MP_TXT : v.mode_set == 2 ? IV_TXT : CH_TXT;
+    const int *val = v.mode_set == 0 ? MP_VAL : v.mode_set == 2 ? IV_VAL : CH_VAL;
+    s_pop_nm = v.mode_set == 0 ? 4 : v.mode_set == 2 ? 3 : 2;
     int bw = (W - 36) / 2, bh = 40;
     for (int i = 0; i < s_pop_nm; i++) {
-      s_pop_mval[i] = v.mode_set == 0 ? MP_VAL[i] : CH_VAL[i];
-      s_pop_mbtn[i] = pop_btn(v.mode_set == 0 ? MP_TXT[i] : CH_TXT[i], 12 + (i % 2) * (bw + 12), y + (i / 2) * (bh + 6),
-                              bw, bh, pop_mode_cb, i);
+      s_pop_mval[i] = val[i];
+      s_pop_mbtn[i] = pop_btn(txt[i], 12 + (i % 2) * (bw + 12), y + (i / 2) * (bh + 6), bw, bh, pop_mode_cb, i);
     }
     pop_show_mode(v.mode);
   }
@@ -1183,6 +1235,15 @@ static void tile_cb(lv_event_t *e) {
     return;
   }
 #endif
+#if WITH_SHELLY_BLE
+  if (k < s_items.size() && !s_items[k].shb.empty()) {   // Shelly: kurz gedrueckt halten = umschalten
+    if (switch_hold_ok()) {
+      shb_toggle(s_items[k].shb);   // neuer Stand gilt sofort, die naechste Abfrage bestaetigt
+      s_next_ms = 0;                 // gleich neu zeichnen
+    }
+    return;
+  }
+#endif
   // Akku- und MultiPlus-Kacheln: nur lange druecken (tile_long_cb)
   if (k < s_items.size() && s_items[k].sw >= 0 && switch_hold_ok()) {
 #if !SAT_VICTRON_ONLY
@@ -1420,7 +1481,7 @@ static void render() {
     set_text(t.name, it.name);
     set_value(t, it.value);
     // eingeschalteter Schalter: Kachel in Bernstein wie die Lichter am Panel (Zusatzdisplay: Lichtfarbe vom Panel)
-    bool lit = (it.sw >= 0 || it.ract) && it.on;
+    bool lit = (it.sw >= 0 || it.ract || !it.shb.empty()) && it.on;
     lv_color_t lc = it.lit_rgb ? lv_color_hex(it.lit_rgb) : C_AMBER;
     lv_color_t ink = lv_color_brightness(lc) > 150 ? C_INK : lv_color_white();
     lv_obj_set_style_bg_color(t.box, lit ? lc : C_TILE, 0);

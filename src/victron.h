@@ -1,4 +1,5 @@
-// Victron "Instant Readout" per Bluetooth LE: SmartSolar/BlueSolar MPPT, SmartShunt/BMV, Orion Smart, Orion XS.
+// Victron "Instant Readout" per Bluetooth LE: SmartSolar/BlueSolar MPPT, SmartShunt/BMV, Orion Smart, Orion XS,
+// Phoenix Inverter Smart (Beta).
 // Die Geraete senden ihre Werte AES-CTR-verschluesselt in den Werbepaketen (Hersteller-ID 0x02E1).
 // Das Panel lauscht nur mit – keine Verbindung, stoert weder VictronConnect noch einen GX.
 // Den Schluessel pro Geraet zeigt VictronConnect: Einstellungen -> Produktinfo -> Instant Readout -> Details.
@@ -18,7 +19,8 @@ enum VicKind : uint8_t {
   VIC_GRID = 4,      // Netz/Landstrom am AC-Eingang
   VIC_CHARGER = 5,   // Wechselrichter/Lader (Multi, Quattro) oder Netzladegeraet
   VIC_DCSYS = 6,     // DC-Verbraucher ("DC-System")
-  VIC_INVERTER = 7,  // Wechselrichter (Phoenix, Multi RS, Ausgang von MultiPlus/Quattro) – ueber den Cerbo GX
+  VIC_INVERTER = 7,  // Wechselrichter (Phoenix, Multi RS, Ausgang von MultiPlus/Quattro) – ueber den Cerbo GX oder
+                     // Phoenix Inverter Smart per Bluetooth (Datensatz 0x03, Beta)
   VIC_PSTATION = 8,  // Power Station (bms.cpp: Bluetti, Allpowers …)
   VIC_PROTECT = 9,   // Smart BatteryProtect (Lasttrenner, Datensatz 0x09)
   VIC_LITHIUM = 10,  // Smart Lithium Akku (Datensatz 0x05)
@@ -32,7 +34,7 @@ struct VictronInfo {
   std::string key;          // "victron:<mac>" – so liegt die Kachel im Layout
   std::string mac, name;
   VicKind kind = VIC_UNKNOWN;
-  uint8_t record = 0;       // Victron-Datensatztyp (0x01 Solar, 0x02 Batteriemonitor, 0x04 DC/DC, 0x08 AC-Ladegeraet,
+  uint8_t record = 0;       // Victron-Datensatztyp (0x01 Solar, 0x02 Batteriemonitor, 0x03 Wechselrichter, 0x04 DC/DC, 0x08 AC-Ladegeraet,
                             // 0x0D DC-Energiezaehler, 0x0F Orion XS)
   int16_t meter = 0;        // DC-Energiezaehler (SmartShunt als DC-Zaehler): Art, z. B. 3 Kuehlschrank, -6 Lichtmaschine
   uint16_t model = 0;
@@ -64,6 +66,7 @@ struct VictronInfo {
   bool can_limit = false;   // Eingangsstrom-Begrenzung (ac_limit, A)
   bool can_mode = false;    // Schalter (mode)
   uint8_t mode_set = 0;     // 0 MultiPlus/Quattro (1 nur Laden, 2 nur Wechselrichter, 3 ein, 4 aus), 1 Ladegeraet (1 ein, 4 aus)
+                            // 2 Wechselrichter per Bluetooth (2 ein, 4 aus, 5 ECO)
   bool bms = false;         // Akku mit eigenem BMS (bms.cpp), Schluessel "bms:<mac>"
   // Power Station (VIC_PSTATION): Leistungen in W, Ausgaenge -1 unbekannt / 0 aus / 1 an
   float ps_in_w = NAN, ps_out_w = NAN, ps_ac_in_w = NAN, ps_dc_in_w = NAN, ps_ac_out_w = NAN, ps_dc_out_w = NAN;
