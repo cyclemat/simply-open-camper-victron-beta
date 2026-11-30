@@ -4,6 +4,14 @@ Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware get
 
 ## 0.2.9 – 2026-11-29
 
+**Neu**
+- 🖥️ **Waveshare 7": Quellcode im Repository** – Ordner `waveshare/`, eigenes PlatformIO-Projekt mit eigenem
+  Paketordner (CYD und Waveshare bauen sich gegenseitig das Framework nicht neu). Bauen: `pio run -d waveshare`.
+- 🖥️ **Waveshare 7" Firmware 0.2.11** (Stand Simple Open Camper 0.2.11) mit der Phoenix-Korrektur unten.
+- 📟 **README: GX Display Emulation (Waveshare 7")** *(Beta)* – Beschreibung mit vier Screenshots: eine ganze Seite wie
+  das Display eines Victron GX (Kurzinfo, Übersicht, Füllstände, Meldungen, Einstellungen), Werte per MQTT vom Cerbo GX.
+  Die passende Waveshare-Firmware folgt mit dem nächsten Update.
+
 **Behoben**
 - Phoenix Inverter Smart *(Beta)*: Ein / Aus / ECO schaltete nicht (Rückmeldung eines Testers). Befehle und Startfolge
   jetzt wie beim Phoenix üblich (Befehlsbyte 0x03 statt 0x00, längere Startfolge). Als „bestätigt“ gilt nur noch der

@@ -3,3 +3,13 @@
 src/generated/
 *.log
 __pycache__/
+# lokale Kopien der zuletzt gebauten Firmware (tools/upload_wait.py)
+release/lokal/
+# Waveshare 7" (eigenes Projekt in waveshare/): beim Bauen erzeugt
+waveshare/src/generated/
+waveshare/release/lokal/
+waveshare/sdkconfig.*
+# vom ESP-Komponentenmanager beim Bauen geladen (wie im Hauptprojekt)
+waveshare/.dummy/
+waveshare/managed_components/
+waveshare/dependencies.lock

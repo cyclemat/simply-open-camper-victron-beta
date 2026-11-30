@@ -151,6 +151,63 @@ Multitouch, 8 MB PSRAM). Gleiche Geräte wie beim kleinen Display, aber mit **Ei
 
 👉 **Bezugsquelle:** [Waveshare ESP32-S3 Touch-LCD 7" bei Amazon](https://www.amazon.de/dp/B0FDQXKFJ5)
 
+## 📟 GX Display Emulation (Waveshare 7") *(Beta)*
+
+Auf dem Waveshare 7" kann eine **ganze Seite wie das Display eines Victron GX** aussehen und funktionieren –
+angelehnt an Victrons Oberfläche **GUI v2**. Unten sitzt eine Leiste mit fünf Bereichen:
+
+| Bereich | Was du siehst |
+|---|---|
+| **Kurzinfo** | Ladestand als großer Ring mit Spannung, Strom, Leistung und Restzeit; links Solar und Landstrom (Balken = Anteil am Eingangslimit), rechts AC- und DC-Verbraucher; darunter vier Füllstände |
+| **Übersicht** | AC-Eingang, Wechselrichter/Lader, AC-Verbraucher, Solar, Batterie und DC-Verbraucher – laufende Punkte auf den Leitungen zeigen, wohin die Energie fließt. Antippen öffnet das Detailfenster (Eingangslimit, Ein/Aus) |
+| **Füllstände** | Tanks mit Füllung von unten in der Farbe des Inhalts, dazu Temperatursensoren – vom GX und von den Sensoren am Display (Gas, Bluetooth). Im Browser-Editor einzeln abwählbar |
+| **Meldungen** | Alarme, Warnungen und Infos des GX mit Gerät und Uhrzeit, einzeln oder alle quittieren; eine rote Zahl an der Leiste zeigt offene Meldungen |
+| **Einstellungen** | die Einstellungen des GX wie in GUI v2: Allgemein, Konnektivität, VRM, Integrationen, System-Setup – mit Schaltern, Auswahllisten und Zahlenfeldern |
+
+<p align="center">
+  <img src="assets/victron/gx-kurzinfo.png" alt="GX Display Emulation auf dem Waveshare 7&quot;: Kurzinfo mit Ladestand-Ring, Solar, Netz, AC- und DC-Verbrauchern" width="49%">
+  <img src="assets/victron/gx-uebersicht.png" alt="GX Display Emulation: Übersicht mit Netz, Wechselrichter/Lader, AC-Verbrauchern, Solar, Batterie und DC-Verbrauchern, Energiefluss als Punkte" width="49%">
+</p>
+<p align="center">
+  <img src="assets/victron/gx-meldungen.png" alt="GX Display Emulation: Meldungen des GX, Reiter Aktiv und Verlauf" width="49%">
+  <img src="assets/victron/gx-einstellungen.png" alt="GX Display Emulation: Einstellungen des GX, Seite Anzeige und Erscheinungsbild mit Werten vom GX" width="49%">
+</p>
+
+### Was heißt hier „Emulation“?
+
+Das Waveshare zeigt **kein Bild vom GX**. Der GX schickt keine Bildschirminhalte übers Netz: GUI v2 läuft auf dem GX
+selbst (GX Touch bzw. HDMI) und bei der Remote Console als Programm im Browser. Das Display baut die Ansicht
+deshalb **selbst nach**:
+
+- Die Werte kommen **direkt vom Cerbo GX per MQTT** – im lokalen Netz, ohne Cloud, über dieselbe Verbindung wie die
+  Victron-Kacheln.
+- Gezeichnet wird alles **im Design der Victron Edition** (Kacheln, Farben, Schrift). Aufbau und Bedienung
+  orientieren sich an GUI v2, es ist aber keine Kopie des Victron-Bildschirms.
+- Das **Einstellungsmenü** wird aus der quelloffenen Victron-Oberfläche GUI v2 erzeugt: Seiten, Texte (Deutsch und
+  Englisch) und GX-Pfade stammen von dort (Lizenz „Victron Energy OS license v1“, Hinweis in
+  `src/gxmenu/LICENSE-victron.txt` – *This code is based on Victron Energy code*). Kein offizielles Produkt von
+  Victron Energy.
+- Änderungen gehen **sofort an den GX**. Alles außer den Anzeige-Einstellungen des GX fragt vorher nach.
+- Ein Einstellungspunkt erscheint nur, wenn dein GX ihn liefert – was dein System nicht hat, bleibt unsichtbar.
+- Das Display fragt nur die Werte der gerade offenen Einstellungsseite ab (schont Speicher und Netz).
+
+Ohne Cerbo GX funktionieren Kurzinfo, Übersicht und Füllstände trotzdem – mit den Werten der Bluetooth-Geräte
+(Instant Readout, Akkus, Gas). Meldungen und Einstellungen brauchen den GX.
+
+**Noch nicht dabei:** Seiten einzelner Geräte (z. B. die MultiPlus-Einstellungen), Knöpfe wie „GX neu starten“ und
+Texteingaben.
+
+### Einrichten
+
+1. Den Cerbo GX mit dem Display verbinden (siehe [Cerbo GX verbinden](#cerbo-gx-verbinden-optional)); am GX muss
+   MQTT eingeschaltet sein.
+2. Den Browser-Editor des Displays öffnen und eine Seite wählen oder mit **+** eine neue anlegen.
+3. Rechts unter **Inhalt der Seite** den Schalter **„Ganze Seite: Victron-Übersicht“** einschalten und speichern.
+   Die Kacheln dieser Seite bleiben gespeichert und kommen zurück, wenn du den Schalter wieder ausschaltest.
+4. Optional: unter **Füllstände** einzelne Tanks und Sensoren abwählen, und unter **Einstellungen → Anzeige**
+   „Nur das Einstellungs-Symbol zeigen“ wählen – dann verschwinden Seitenreiter und Uhr oben, die Seiten wechselst du
+   durch Wischen.
+
 ## 🔑 Die zwei Passwörter
 
 | | Wofür | Ab Werk | Ändern |
@@ -399,6 +456,15 @@ und dem Wörterbuch `tools/i18n/vicdisp_en.json` (`tools/i18n_page.py`).
 Der erste Build lädt Framework und Werkzeuge in `.pio/packages` (eigener Paketordner) und dauert entsprechend.
 Eigenes Startbild: `splash_cyd.jpg` (320×240, JPEG „baseline“) in den Projektordner legen.
 
+**Waveshare 7" selbst bauen:** Der Quellcode liegt im Ordner [`waveshare/`](waveshare/), einem eigenen
+PlatformIO-Projekt mit eigenem Paketordner (`waveshare/.pio/packages`). Der erste Build lädt die Werkzeuge und baut
+das Arduino-Framework einmal neu, das dauert. Danach stören sich CYD und Waveshare nicht mehr: Ein Wechsel löst keinen
+Framework-Neubau aus.
+
+```
+pio run -d waveshare -t upload         # Waveshare 7" (nur Deutsch)
+```
+
 ## ❓ Häufige Fragen
 
 - **Seite öffnet sich nicht von selbst?** Am Handy das WLAN „SOC-Victron-…“ einmal *vergessen* und neu
@@ -438,7 +504,9 @@ VictronConnect). Setup: join WiFi `SOC-Victron-XXXXXX` (default password
 `panelsat`), the setup page opens automatically (captive portal, http://4.3.2.1/), set your own access password
 (web UI), then your WiFi. The setup WiFi password is separate (default `panelsat`, can be changed or switched off).
 Emergency: power-cycle 3× quickly = setup WiFi on, 5× = reset WiFi and both passwords. Build with
-PlatformIO: `pio run -t upload` (German) or `pio run -e cyd-victron-en -t upload` (English).
+PlatformIO: `pio run -t upload` (German) or `pio run -e cyd-victron-en -t upload` (English). Waveshare 7": source in
+`waveshare/` (separate PlatformIO project with its own package folder, so CYD and Waveshare builds don't trigger a
+framework rebuild of each other): `pio run -d waveshare -t upload`.
 
 **Home Assistant (planned):** the display will report its **local** Bluetooth devices to HA via MQTT discovery
 and show HA values as tiles. No data loop: values it already receives via MQTT (Cerbo GX) are not reported, values
@@ -447,6 +515,15 @@ from HA never go back to HA, topics below `homeassistant/` are never read as inp
 **Big display:** the Victron Edition also runs on the **Waveshare ESP32-S3 Touch LCD 7"**
 ([Amazon](https://www.amazon.de/dp/B0FDQXKFJ5)) with settings right on the screen, Shelly support, a built-in
 MQTT broker and Hobby caravans/motorhomes (HobbyConnect box via Bluetooth or CI-BUS cable, beta) – German only for now, ready-made firmware via the web flasher (choose “Waveshare 7"”).
+
+**GX Display Emulation (Waveshare 7", beta):** a whole page can look and work like the display of a Victron GX
+(inspired by GUI v2), with a bar at the bottom: **Brief** (state-of-charge ring, solar, shore power, AC/DC loads),
+**Overview** (energy flow with moving dots), **Levels** (tanks and temperature sensors from the GX and the display's own
+sensors), **Notifications** (acknowledge GX alarms) and **Settings** (the GX settings like in GUI v2). It is an
+emulation, not a picture of the GX: the display reads and writes the values directly via MQTT and draws everything
+itself. The settings menu is generated from Victron's open-source GUI v2 (texts, GX paths; Victron Energy OS license v1,
+*this code is based on Victron Energy code*) – not an official Victron product. Writes outside the GX display settings
+ask for confirmation. Turn it on in the browser editor: select a page → “Whole page: Victron overview”.
 
 **The big brother is public:** [Simple Open Camper](https://github.com/cyclemat/simple-open-camper) – touch panels for
 the whole camper (Zigbee, rules, Truma/Alde heating, Home Assistant, app, everything from this edition and more).
