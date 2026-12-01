@@ -532,7 +532,7 @@ the whole camper (Zigbee, rules, Truma/Alde heating, Home Assistant, app, everyt
 click “Install”. Ready-made files: `release/victron-display-cyd-en.bin` (first install via USB, address 0x0, erases
 settings) and `release/ota/victron-display-cyd-en.bin` (update via the web interface).
 
-If it helps you: **[☕ support CycleMat on PayPal](https://paypal.me/cyclemat)**
+If it helps you: **[☕ support CycleMat on PayPal](https://paypal.me/cyclemat)** – or with hardware from my **[🎁 Amazon wish list](https://www.amazon.de/hz/wishlist/ls/V9DTDQH5OGB7)**
 </details>
 
 ## ❤ Support & Spenden
@@ -540,6 +540,8 @@ If it helps you: **[☕ support CycleMat on PayPal](https://paypal.me/cyclemat)*
 Das Projekt entsteht in der Freizeit. Wenn es dir hilft, freue ich mich über einen Kaffee:
 
 **[☕ PayPal – CycleMat unterstützen](https://paypal.me/cyclemat)**
+
+**Hardware hilft genauso:** Neue Panels, Sensoren und Victron-Geräte kann ich nur einbauen und testen, wenn ich sie hier habe. Wer das Projekt so unterstützen möchte: **[🎁 Meine Wunschliste bei Amazon](https://www.amazon.de/hz/wishlist/ls/V9DTDQH5OGB7)**
 
 Kein Druck, keine Werbung, keine Bezahlschranke ❤
 
