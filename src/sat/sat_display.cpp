@@ -23,6 +23,7 @@
 #include "sat_io.h"
 #endif
 #include "../mopeka.h"
+#include "../tpms.h"
 #include "../truma.h"
 #include "../victron_ctl.h"
 #include "../victron.h"
@@ -523,6 +524,19 @@ static void collect_raw(ItemList &s_items) {
     }
     s_items.push_back(it);
   }
+#if WITH_TPMS
+  for (auto &t : tpms_list()) {   // Reifendruck (Beta)
+    if (!t.has) continue;
+    Item it;
+    it.key = "p:" + t.id;
+    it.name = !t.name.empty() ? t.name : t.pos ? std::string(tr(tpms_pos_text(t.pos))) : std::string(tr("Reifen"));
+    it.icon = ICON_INFO;
+    it.value = num(t.bar, 2, "bar");
+    if (isfinite(t.temp)) it.value += "  ·  " + num(t.temp, 0, "°C");
+    it.accent = C_BLUE;
+    s_items.push_back(it);
+  }
+#endif
   for (auto &m : mopeka_list()) {
 #if SAT_VICTRON_ONLY
     if (!m.has) continue;   // keine leeren Kacheln
@@ -676,7 +690,7 @@ static bool pop_get(const std::string &key, PopV &p) {
   if (!rd_tile(key, t) || (!t.vset && t.vlim < 0)) return false;
   p.name = t.name;
   p.can_mode = t.vset != 0;
-  p.mode_set = t.vset == 2 ? 1 : 0;
+  p.mode_set = t.vset == 3 ? 2 : t.vset == 2 ? 1 : 0;
   p.mode = t.vmode;
   p.can_limit = t.vlim >= 0;
   p.limit = t.vlim >= 0 ? t.vlim / 10.f : NAN;

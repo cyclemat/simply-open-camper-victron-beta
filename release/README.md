@@ -1,7 +1,7 @@
-# Fertige Firmware – Simple Open Camper Victron Edition (CYD 2,8" und Waveshare 7") – CYD Version 0.2.9, Waveshare 7" Version 0.2.11
+# Fertige Firmware – Simple Open Camper Victron Edition (CYD 2,8" und Waveshare 7") – CYD Version 0.2.24, Waveshare 7" Version 0.2.11
 
 Am einfachsten über den [⚡ Web-Flasher](https://cyclemat.github.io/simply-open-camper-victron-beta/). Die vorige Fassung
-liegt in [`vorher/`](vorher/) (CYD 0.2.8, Waveshare 7" 0.2.10).
+liegt in [`vorher/`](vorher/) (CYD 0.2.9, Waveshare 7" 0.2.10).
 
 | Datei | Wofuer |
 |---|---|
@@ -13,6 +13,9 @@ liegt in [`vorher/`](vorher/) (CYD 0.2.8, Waveshare 7" 0.2.10).
 | [victron-display-ws7.bin](victron-display-ws7.bin) | **Waveshare 7"** (ESP32-S3), erstes Aufspielen per USB: komplett – `esptool.py --chip esp32s3 write_flash 0x0 victron-display-ws7.bin` (nur Deutsch) – **loescht die Einstellungen** |
 | [ota/victron-display-ws7.bin](ota/victron-display-ws7.bin) | **Waveshare 7"**: Update im Browser-Editor des Displays (Einstellungen → Info → Firmware aktualisieren) |
 
+Neu in 0.2.24 (CYD, alles Beta): Phoenix-Wechselrichter am Cerbo GX/Venus OS über den GX Ein/Aus/ECO schalten,
+Reifendruck per Bluetooth (ab Werk aus), Shelly Plus RGBW PM (Light- und RGB/RGBW-Modus), BrightEMS-Power-Stations
+(Fossibot, AFERIY, Sydpower); Shelly: Senden ohne Bestätigung als Ersatz.
 Neu in 0.2.9 (CYD) und Waveshare 7" 0.2.11: Phoenix Inverter Smart – Ein/Aus/ECO-Befehle korrigiert (schaltete
 nicht), ECO mit Last wird als „ECO – Wechselrichter an“ angezeigt (Beta).
 Neu in 0.2.8 (CYD, Auszug): Phoenix Inverter Smart per Bluetooth lesen und Ein/Aus/ECO schalten (Beta), Shelly

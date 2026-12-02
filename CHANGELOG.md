@@ -2,6 +2,29 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.24 – 2026-12-02
+
+CYD 2,8" mit Firmware 0.2.24 (gleicher Stand wie Simple Open Camper). Das Waveshare 7" bleibt auf 0.2.11.
+
+**Neu**
+- 🔌 **Phoenix-Wechselrichter über den GX schalten** *(Beta, ungetestet)* – hängt der Phoenix per VE.Direct an einem
+  Cerbo GX bzw. Venus OS (z. B. Raspberry Pi), lässt er sich jetzt auch über den GX (MQTT) **Ein / Aus / ECO**
+  schalten: Wechselrichter-Kachel des GX 2 s drücken. GX, VRM und Display zeigen denselben Stand, auch wenn im VRM
+  umgeschaltet wird; Bluetooth ist dafür nicht nötig. Am GX muss MQTT im LAN eingeschaltet sein (Rückmeldung eines
+  Testers, Issue #12).
+- ⚡ **BrightEMS-Power-Stations** *(Beta, ungetestet)* – alles, was mit der App BrightEMS läuft: Fossibot
+  F2400/F3600 (Pro), AFERIY P210/P310, Sydpower N052/N066, ABOK. Ladestand, Leistung rein/raus, Restzeit, AC- und
+  DC-Ausgang schalten. Protokollwissen aus [ESP-FBot](https://github.com/Ylianst/ESP-FBot) (Apache-2.0), eigene Umsetzung.
+- 🛞 **Reifendruck per Bluetooth** *(Beta, ungetestet)* – Sensoren von SuperSense und baugleiche (Werbepakete, keine
+  Verbindung): Druck, Temperatur, Batterie je Rad als Kachel. Weboberfläche → Karte „Reifendruck“: suchen (dabei das Rad
+  drehen), hinzufügen, Rad zuordnen. Ab Werk aus.
+- 💡 **Shelly Plus RGBW PM** *(Beta, ungetestet)* – im Modus „Light“ vier Dimmer-Kacheln, im Modus „RGB“/„RGBW“ eine
+  Licht-Kachel in der Farbe des Lichts (Ein/Aus; Helligkeit wie eingestellt). Issue #15.
+
+**Behoben**
+- Shelly per Bluetooth: Nimmt ein Shelly die Anfrage nicht an („Senden fehlgeschlagen“), versucht es das Display jetzt
+  auch ohne Bestätigung; der Status nennt die Fehlernummer (für Rückmeldungen).
+
 ## 0.2.9 – 2026-11-29
 
 **Neu**

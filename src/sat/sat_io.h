@@ -7,7 +7,8 @@
 //   Analog      bis zu 4 Analogeingaenge (nur ADC1, z. B. ESP32: GPIO 32–39, C3: 0–4), zwei Punkte zum Umrechnen
 //   Die Pinliste haengt vom Chip ab (ESP32, ESP32-C3, -S3, -C6), siehe PINS in sat_io.cpp.
 //   MPU-6050    GY-521 an I2C: Neigung laengs und quer, Nullpunkt per Knopf
-//   Schalter    bis zu 8 Ausgaenge (Relais), schaltbar per MQTT, UDP, Bluetooth und Weboberflaeche
+//   Schalter    bis zu 8 Ausgaenge (Relais), schaltbar per MQTT, UDP, Bluetooth und Weboberflaeche; auch als Dimmer
+//               oder Farblicht (Warm/Kaltweiss, RGB, RGBW) mit 2–4 PWM-Kanaelen
 //   Eingaenge   bis zu 8 Kontakte/Taster
 #pragma once
 #include <Arduino.h>
@@ -34,6 +35,9 @@ bool sat_io_has_switches();
 bool sat_io_switch(uint8_t idx, uint8_t val);
 // dasselbe mit Nonce (UDP/Bluetooth): nur wenn die Nonce passt, danach gilt eine neue
 bool sat_io_switch_nonce(uint8_t idx, uint8_t val, uint32_t nonce);
+// Farblicht: Farbe (hue 0..359, sat 0..100) bzw. Farbtemperatur (ct in Mired); -1 = unveraendert. Schaltet ein.
+bool sat_io_light(uint8_t idx, int hue, int sat, int ct);
+bool sat_io_light_nonce(uint8_t idx, int hue, int sat, int ct, uint32_t nonce);
 uint32_t sat_io_last_switch_ms();          // millis() der letzten Schaltung (fuer schnelle Rueckmeldung)
 
 void sat_io_config_json(JsonObject o);     // Einstellungen fuer die Weboberflaeche

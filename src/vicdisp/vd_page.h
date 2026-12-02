@@ -87,12 +87,14 @@ button.p{background:var(--ac);border-color:var(--ac);color:#fff}button.d{color:v
 <div class="row" style="margin-top:8px"><button id="bMpScan" style="flex:none">Sensoren suchen</button></div>
 <div id="mpFound"></div></div>
 
+<div class="card" id="tpCard" style="display:none"><h2>Reifendruck (Beta)</h2>
+<p class="hint">SuperSense-Reifendrucksensoren (TPMS) per Bluetooth – das Display hört nur mit, keine Kopplung. „Sensoren suchen“, dann Rad drehen bzw. Fahrzeug kurz bewegen (stehende Sensoren schlafen). Ungetestet: ob der Druck absolut oder relativ gemeldet wird, ist noch offen – bitte mit einem Manometer vergleichen und Rückmeldung geben.</p>
 <div id="tpList"></div>
 <div class="row" style="margin-top:8px"><button id="bTpScan" style="flex:none">Sensoren suchen</button></div>
 <div id="tpFound"></div></div>
 
 <div class="card" id="bmCard" style="display:none"><h2>Akkus und Power Stations per Bluetooth</h2>
-<p class="hint">Akkus mit eigenem Bluetooth-BMS: Super B (Epsilon), Power Quarry (VB…/CBT), Daly/Bulltron, JBD/Xiaoxiang, JK-BMS, LiTime (Redodo, PowerQueen), Renogy, Eco-Worthy, ANT und Vatrer – dazu Renogy-Laderegler, DC-DC-Lader, Wechselrichter und Smart Shunt. Power Stations (ungetestet): Bluetti, Allpowers, Anker SOLIX und EcoFlow – mit Schalter für den AC- und DC-Ausgang. Die App des Herstellers vorher schließen – das Gerät spricht nur mit einem. Bei Akkus liest das Display nur Werte und schaltet nichts.</p>
+<p class="hint">Akkus mit eigenem Bluetooth-BMS: Super B (Epsilon), Power Quarry (VB…/CBT), Daly/Bulltron, JBD/Xiaoxiang, JK-BMS, LiTime (Redodo, PowerQueen), Renogy, Eco-Worthy, ANT und Vatrer – dazu Renogy-Laderegler, DC-DC-Lader, Wechselrichter und Smart Shunt. Power Stations (ungetestet): Bluetti, Allpowers, Anker SOLIX, EcoFlow und BrightEMS (Fossibot, AFERIY) – mit Schalter für den AC- und DC-Ausgang. Die App des Herstellers vorher schließen – das Gerät spricht nur mit einem. Bei Akkus liest das Display nur Werte und schaltet nichts.</p>
 <div id="bmList"></div>
 <div class="row" style="margin-top:8px"><button id="bBmScan" style="flex:none">Akkus suchen</button></div>
 <div id="efBox" style="display:none;margin-top:10px"><h2 style="font-size:14px">EcoFlow-Konto</h2><p class="hint" id="efState"></p><div class="row"><label class="f"><span>E-Mail</span><input id="efMail" type="email" autocomplete="username"></label><label class="f"><span>Passwort (wird nicht gespeichert)</span><input id="efPw" type="password" autocomplete="current-password"></label></div><div class="row"><button id="bEfLogin" style="flex:none">Anmelden und Benutzer-ID holen</button></div><p class="hint">EcoFlow-Power-Stations verlangen die Benutzer-ID des Kontos. Das Display holt sie einmal über das Internet (WLAN mit Internet nötig).</p></div>
@@ -188,7 +190,7 @@ function render(){
  $('#chips').innerHTML=c.map(x=>`<span class="chip ${x[0]}">${esc(x[1])}</span>`).join('');
  $('#cbStatus').textContent=(S.cerbo.connected?'Verbunden mit '+S.cerbo.host:S.cerbo.host?'Adresse '+S.cerbo.host+' – '+(S.cerbo.status||'nicht verbunden'):'Noch keine Adresse.')+(S.cerbo.find?' · '+S.cerbo.find:'');
  $('#fwInfo').textContent='Version '+S.fw+', freier Speicher '+Math.round(S.heap/1024)+' KB, läuft seit '+Math.round(S.uptime/60)+' Min.'+(S.upd_slot?(S.upd_ok?' · Updater vorhanden':' · Updater fehlt (einmal per USB aufspielen)'):' · alte Speicheraufteilung (einmal per USB neu aufspielen)');$('#bUpd').disabled=!S.upd_ok;
- if(document.activeElement&&document.activeElement.closest('#viList,#trList,#bmList,#snList,#htList,#mpList,#shList'))return;
+ if(document.activeElement&&document.activeElement.closest('#viList,#trList,#bmList,#snList,#htList,#mpList,#tpList,#shList'))return;
  const T=S.truma;
  $('#trList').innerHTML=T.sensors.length?T.sensors.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-trn="${x.mac}" maxlength="32">
   <div class="v">${x.has?x.percent+' % · '+num(x.kg,1,'kg')+' · Akku '+x.battery+' % · '+age(x.age):esc(x.status)}${x.busy?' · misst …':''} · <span class="mono">${x.mac}</span></div></div>
@@ -203,11 +205,20 @@ function render(){
    <button class="d" data-mpr="${x.mac}">Entfernen</button></div>`).join(''):'<p class="hint">Noch kein Sensor eingerichtet.</p>';
   $('#bMpScan').disabled=M.scanning||M.sensors.length>=M.max;$('#bMpScan').textContent=M.scanning?'Suche läuft … (Sync-Taste am Sensor drücken)':'Sensoren suchen';
   $('#mpFound').innerHTML=M.scanning||M.found.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(M.found.length?M.found.map((f,i)=>`<div class="dev"><div class="t">${esc(f.model||'Mopeka')} <span class="mono">${f.mac}</span><div class="v">Signal ${sig(f.rssi)}${f.button?', Sync-Taste gedrückt':''}${f.configured?', eingerichtet':''}</div></div><button data-mpa="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`).join(''):'<p class="hint">Noch nichts gefunden …</p>'):''}
+ const P=S.tpms;if(P){$('#tpCard').style.display='';
+  const POS=['–','vorne links','vorne rechts','hinten links','hinten rechts'];
+  const tv=x=>[x.bar!=null?num(x.bar,2,'bar'):'',x.temp!=null?num(x.temp,0,'°C'):'',x.mv!=null?'Batterie '+num(x.mv/1000,2,'V'):''].filter(Boolean).join(' · ');
+  const ps=x=>`<select data-tpp="${x.id}">${POS.map((n,i)=>`<option value="${i}" ${x.pos==i?'selected':''}>${n}</option>`).join('')}</select>`;
+  $('#tpList').innerHTML=P.sensors.length?P.sensors.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-tpn="${x.id}" maxlength="32">
+   <div class="v">${x.has?tv(x)+' · '+age(x.age):esc(x.status)} · <span class="mono">${x.id}</span></div><div class="v">Rad: ${ps(x)}</div></div>
+   <button class="d" data-tpr="${x.id}">Entfernen</button></div>`).join(''):'<p class="hint">Noch kein Sensor eingerichtet.</p>';
+  $('#bTpScan').disabled=P.scanning||P.sensors.length>=P.max;$('#bTpScan').textContent=P.scanning?'Suche läuft … (Rad drehen)':'Sensoren suchen';
+  $('#tpFound').innerHTML=P.scanning||P.found.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(P.found.length?P.found.map((f,i)=>`<div class="dev"><div class="t">${esc(f.name||'TPMS')} <span class="mono">${f.id}</span><div class="v">${tv(f)}${f.pos?' · '+POS[f.pos]:''} · Signal ${sig(f.rssi)}${f.configured?', eingerichtet':''}</div></div><button data-tpa="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`).join(''):'<p class="hint">Noch nichts gefunden …</p>'):''}
  const B=S.bms;if(B){$('#bmCard').style.display='';$('#bmSS').style.display=B.supersense?'':'none';
   const bmRow=x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-bmn="${x.mac}" maxlength="32">
    <div class="v">${esc(x.model)} · ${x.has&&x.dev?esc(x.sum)+' · '+(x.connected?age(x.age):'getrennt'):x.has?[x.soc+' %',x.v!=null?num(x.v,2,'V'):'',x.a!=null?num(x.a,1,'A'):'',x.soh!=null?'SoH '+x.soh+' %':'',x.chg?'lädt':x.dis?'entlädt':'',x.low?'Ladung niedrig':'',x.ok?'':'BMS meldet Alarm',x.t!=null?num(x.t,0,'°C'):'',x.cyc!=null?x.cyc+' Zyklen':'',x.cells?'Zellen '+x.cells.map(c=>(c/1000).toFixed(3)).join(' / ')+' V':'',x.ttg>0?'leer in '+Math.floor(x.ttg/3600)+' h '+Math.floor(x.ttg%3600/60)+' min':'',x.connected?age(x.age):'getrennt'].filter(Boolean).join(' · '):esc(x.status)} · <span class="mono">${x.mac}</span></div>${x.pin!=null?`<div class="v">PIN / Passwort: <input data-bmp="${x.mac}" maxlength="32" style="width:7em;padding:4px 8px" placeholder="${x.pin?'gespeichert':'keine'}">${x.pin_need&&!x.pin?' <b style="color:var(--err)">– Akku verlangt eine PIN</b>':''}</div>`:''}</div>
    ${x.ac!=null?`<button data-bmo="${x.mac}" data-ac="1" data-on="${x.ac==1?0:1}">AC ${x.ac==1?'aus':'ein'}</button>`:''}${x.dc!=null?`<button data-bmo="${x.mac}" data-ac="0" data-on="${x.dc==1?0:1}">DC ${x.dc==1?'aus':'ein'}</button>`:''}${x.dev==8?`<button data-bmh="${x.mac}" data-w="0" data-v="${x.hon==1?0:1}">Heizung ${x.hon==1?'aus':'ein'}</button><button data-bmh="${x.mac}" data-w="${x.hmode==2?2:1}" data-v="${x.hmode==2?(x.hset||20)-1:(x.hlv||5)-1}">−</button><button data-bmh="${x.mac}" data-w="${x.hmode==2?2:1}" data-v="${x.hmode==2?(x.hset||20)+1:(x.hlv||5)+1}">+</button>`:''}${x.dev==9&&x.fon!=null?`<button data-bmf="${x.mac}" data-w="0" data-v="${x.fon==1?0:1}">Kühlbox ${x.fon==1?'aus':'ein'}</button><button data-bmf="${x.mac}" data-w="1" data-v="${x.fset-1}">−</button><button data-bmf="${x.mac}" data-w="1" data-v="${x.fset+1}">+</button>`:''}<button class="d" data-bmr="${x.mac}">Entfernen</button></div>`;
-  const bmFRow=(f,i)=>`<div class="dev"><div class="t">${esc(f.name||'Akku')} <span class="mono">${f.mac}</span><div class="v">${({1:'Super B',2:'Power Quarry / Shentec',3:'Power Quarry / Shentec',4:'Daly/Bulltron',5:'JBD',6:'JK-BMS',7:'LiTime',8:'Renogy',9:'Eco-Worthy',10:'ANT',11:'Vatrer',12:'Renogy BT-1/BT-2',13:'Renogy Laderegler',14:'Renogy DC-DC-Lader',15:'Renogy Wechselrichter',16:'Renogy Smart Shunt',17:'Renogy Pro',18:'Bluetti',19:'Allpowers',20:'Anker SOLIX',21:'Anker SOLIX C300',22:'Anker SOLIX Gen 2',23:'Anker SOLIX F3800',24:'EcoFlow',25:'EcoFlow',26:'SuperSense Tankmodul (Beta)',27:'Ruuvi',28:'SwitchBot',29:'Simarine STRx',30:'BTHome',31:'Dieselheizung',32:'Kühlbox'})[f.model]||'Power Quarry'+(f.product?' '+esc(f.product):'')} · Signal ${sig(f.rssi)}${f.service?', Super-B-Dienst':''}${f.configured?', eingerichtet':''}</div></div><button data-bma="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`;
+  const bmFRow=(f,i)=>`<div class="dev"><div class="t">${esc(f.name||'Akku')} <span class="mono">${f.mac}</span><div class="v">${({1:'Super B',2:'Power Quarry / Shentec',3:'Power Quarry / Shentec',4:'Daly/Bulltron',5:'JBD',6:'JK-BMS',7:'LiTime',8:'Renogy',9:'Eco-Worthy',10:'ANT',11:'Vatrer',12:'Renogy BT-1/BT-2',13:'Renogy Laderegler',14:'Renogy DC-DC-Lader',15:'Renogy Wechselrichter',16:'Renogy Smart Shunt',17:'Renogy Pro',18:'Bluetti',19:'Allpowers',20:'Anker SOLIX',21:'Anker SOLIX C300',22:'Anker SOLIX Gen 2',23:'Anker SOLIX F3800',24:'EcoFlow',25:'EcoFlow',26:'SuperSense Tankmodul (Beta)',27:'Ruuvi',28:'SwitchBot',29:'Simarine STRx',30:'BTHome',31:'Dieselheizung',32:'Kühlbox',33:'BrightEMS (Fossibot/AFERIY)'})[f.model]||'Power Quarry'+(f.product?' '+esc(f.product):'')} · Signal ${sig(f.rssi)}${f.service?', Super-B-Dienst':''}${f.configured?', eingerichtet':''}</div></div><button data-bma="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`;
   // Rubriken: 0 Akkus/Power Stations, 2 Sensoren (Tank, Klima), 3 Dieselheizung/Kuehlbox
   const bc=d=>d==6||d==7?2:d==8||d==9?3:0,bmc=m=>m>=26&&m<=30?2:m==31||m==32?3:0,BF=B.found.map((f,i)=>[f,i]);
   const bmFound=(c,none)=>{const L=BF.filter(q=>bmc(q[0].model)==c);return B.scanning||L.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(L.length?L.map(q=>bmFRow(q[0],q[1])).join(''):none):''};
@@ -229,7 +240,7 @@ function render(){
  $('#viFound').innerHTML=V.scanning||V.found.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(V.found.length?V.found.map((f,i)=>`<div class="dev"><div class="t">${esc(f.name||'Victron')} <span class="mono">${f.mac}</span><div class="v">Signal ${sig(f.rssi)}${f.configured?', eingerichtet':''}</div></div><button data-via="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`).join(''):'<p class="hint">Noch nichts gefunden …</p>'):'';
  const H=S.shelly;$('#shCard').style.display=H?'':'none';
  if(H){$('#shOn').checked=H.on;
-  const shc=c=>{const i=+c.split(':')[1]+1;return c.startsWith('light')?'Licht '+i:'Relais '+i};
+  const shc=c=>{const i=+c.split(':')[1]+1;return /^(light|rgb)/.test(c)?'Licht '+i:'Relais '+i};
   const shs=s=>{const i=+s.c.split(':')[1];return s.k=='V'?num(s.v,2,'V'):s.k=='T'?num(s.v,1,'°C'):s.k=='H'?num(s.v,0,'% rF'):s.k=='P'?num(s.v,0,'%'):s.k=='C'?'Impulse '+Math.round(s.v):'Eingang '+(i+1)+(s.v?' an':' aus')};
   $('#shList').innerHTML=H.devices.length?H.devices.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-shn="${x.mac}" maxlength="32">
   <div class="v">${esc(x.model||'Shelly')} · ${x.online?'verbunden '+age(x.age):esc(x.status||'noch keine Verbindung')}${x.sens.length?' · '+x.sens.map(shs).join(' · '):''} · <span class="mono">${x.mac}</span></div>
@@ -306,6 +317,7 @@ $('#bTrMeasure').onclick=()=>act('/api/truma',{measure:''},'Messung gestartet.')
 $('#bViScan').onclick=()=>act('/api/victron',{scan:true},'Suche gestartet (3 Minuten).');
 $('#bShScan').onclick=()=>act('/api/shelly',{scan:true},'Suche gestartet (2 Minuten).');
 $('#shOn').onchange=()=>act('/api/shelly',{on:$('#shOn').checked},$('#shOn').checked?'Shelly per Bluetooth an.':'Shelly per Bluetooth aus.');
+$('#bTpScan').onclick=()=>act('/api/tpms',{scan:true},'Suche gestartet (3 Minuten) – jetzt Rad drehen.');
 $('#bMpScan').onclick=()=>act('/api/mopeka',{scan:true},'Suche gestartet – jetzt am Sensor die Sync-Taste drücken.');
 const mpTank=mac=>{const x=S.mopeka.sensors.find(s=>s.mac==mac);if(!x)return;const v=a=>{const e=document.querySelector(`[data-${a}="${mac}"]`);return e?+e.value:null};
  const t=+document.querySelector(`[data-mpt="${mac}"]`).value;act('/api/mopeka',{tank:{mac,tank:t,empty:v('mpe')??x.empty,full:v('mpf')??x.full,cap:v('mpc')??x.cap}},'Gespeichert.')};
@@ -316,6 +328,8 @@ document.addEventListener('change',e=>{const t=e.target,d=t.dataset;
  if(d.shn)act('/api/shelly',{rename:{mac:d.shn,name:t.value}},'Name gespeichert.');
  if(d.trn)act('/api/truma',{rename:{mac:d.trn,name:t.value}},'Name gespeichert.');
  if(d.mpn)act('/api/mopeka',{rename:{mac:d.mpn,name:t.value}},'Name gespeichert.');
+ if(d.tpn)act('/api/tpms',{rename:{id:d.tpn,name:t.value}},'Name gespeichert.');
+ if(d.tpp)act('/api/tpms',{pos:{id:d.tpp,pos:+t.value}},'Gespeichert.');
  if(d.mpt||d.mpe||d.mpf||d.mpc)mpTank(d.mpt||d.mpe||d.mpf||d.mpc);
  if(d.bmn)act('/api/bms',{rename:{mac:d.bmn,name:t.value}},'Name gespeichert.');
  if(d.bmp)act('/api/bms',{pin:{mac:d.bmp,pin:t.value}},'PIN gespeichert – verbinde neu.');
@@ -329,6 +343,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(d.trm)act('/api/truma',{measure:d.trm},'Messung gestartet.');
  if(d.trr&&confirm('Sensor entfernen?'))act('/api/truma',{remove:d.trr});
  if(d.mpr&&confirm('Sensor entfernen?'))act('/api/mopeka',{remove:d.mpr});
+ if(d.tpr&&confirm('Sensor entfernen?'))act('/api/tpms',{remove:d.tpr});
+ if(d.tpa){const f=S.tpms.found[+d.tpa];const n=prompt('Name, z. B. „vorne links“',f.name||'Reifen '+(S.tpms.sensors.length+1));if(n!=null)act('/api/tpms',{add:{id:f.id,name:n,pos:f.pos||0}},'Eingerichtet.')}
  if(d.mpa){const f=S.mopeka.found[+d.mpa];const n=prompt('Name, z. B. „Flasche links“','Gasflasche '+(S.mopeka.sensors.length+1));if(n!=null)act('/api/mopeka',{add:{mac:f.mac,name:n,tank:0}},'Eingerichtet – Flasche/Tank unten auswählen.')}
  if(d.bmr&&confirm('Akku entfernen?'))act('/api/bms',{remove:d.bmr});
  if(d.bmo)act('/api/bms',{output:{mac:d.bmo,ac:d.ac=='1',on:d.on=='1'}},'Gesendet.');

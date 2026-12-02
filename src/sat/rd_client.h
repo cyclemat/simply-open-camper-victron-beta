@@ -19,7 +19,8 @@ struct RdTile {
   // Licht: Helligkeit 0..100 (-1 = nicht dimmbar), Farbe, Farbtemperatur (Mired, -1 = keine)
   int bri = -1, hue = -1, sat = -1, ct = -1, ct_min = 0, ct_max = 0;
   bool color = false;
-  // MultiPlus/Ladegeraet ueber den GX des Hauptpanels: vset 0 = nicht schaltbar, 1 MultiPlus, 2 Ladegeraet;
+  // MultiPlus/Ladegeraet ueber den GX des Hauptpanels: vset 0 = nicht schaltbar, 1 MultiPlus, 2 Ladegeraet,
+  // 3 Wechselrichter (2 ein, 4 aus, 5 ECO);
   // vmode = Schalterstellung (1 nur Laden, 2 nur Wechselrichter, 3 ein, 4 aus); vlim = Begrenzung in 0,1 A (-1 = keine)
   uint8_t vset = 0;
   int vmode = -1, vlim = -1;

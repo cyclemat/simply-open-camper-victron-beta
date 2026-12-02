@@ -9,6 +9,9 @@
 #include <Preferences.h>
 #include <math.h>
 #include <algorithm>
+#if __has_include("app_config.h")   // Victron Edition hat keine app_config.h
+#include "app_config.h"
+#endif
 #include "esp_random.h"
 #include "mbedtls/sha256.h"
 #include "i18n/i18n.h"   // tr(), UI_DECIMAL_COMMA
@@ -135,17 +138,19 @@ bool rpc(NimBLEClient *c, const std::string &method, const std::string &params, 
     frame += "}";
     uint8_t len[4] = {(uint8_t)(frame.size() >> 24), (uint8_t)(frame.size() >> 16), (uint8_t)(frame.size() >> 8),
                       (uint8_t)frame.size()};
-    if (!tx->writeValue(len, 4, true)) {
-      err = tr("Senden fehlgeschlagen");
+    // Mit Bestaetigung schreiben (wie die Shelly-App); lehnt das Geraet ab, ohne Bestaetigung probieren
+    auto put = [&](NimBLERemoteCharacteristic *ch, const uint8_t *p, size_t n) {
+      if (ch->writeValue(p, n, true)) return true;
+      int e = c->getLastError();
+      if (ch->writeValue(p, n, false)) return true;
+      err = std::string(tr("Senden fehlgeschlagen")) + " (" + std::to_string(e) + ")";
+      log_w("Shelly-BT: Schreiben abgelehnt, NimBLE-Fehler %d", e);
       return false;
-    }
+    };
+    if (!put(tx, len, 4)) return false;
     size_t chunk = c->getMTU() > 23 ? c->getMTU() - 3 : 20;
-    for (size_t o = 0; o < frame.size(); o += chunk) {
-      if (!data->writeValue((const uint8_t *)frame.data() + o, std::min(chunk, frame.size() - o), true)) {
-        err = tr("Senden fehlgeschlagen");
-        return false;
-      }
-    }
+    for (size_t o = 0; o < frame.size(); o += chunk)
+      if (!put(data, (const uint8_t *)frame.data() + o, std::min(chunk, frame.size() - o))) return false;
     // Antwortlaenge abwarten (bis 6 s)
     uint32_t want = 0, t0 = millis();
     while (!want && millis() - t0 < 6000) {
@@ -235,12 +240,21 @@ void parse_sensors(JsonObjectConst r, std::vector<ShbSensor> &out) {
   std::sort(out.begin(), out.end(), [](const ShbSensor &a, const ShbSensor &b) { return a.comp < b.comp; });
 }
 
-// Kanaele aus Shelly.GetStatus (switch:N mit output/apower/aenergy, light:N mit output/brightness)
+// Lichtartige Bausteine: light:N (Dimmer, RGBW PM im Modus "Light" = 4 Kanaele), rgb:N und rgbw:N (Farbmodus)
+bool is_light(const std::string &comp) {
+  return comp.rfind("light:", 0) == 0 || comp.rfind("rgb:", 0) == 0 || comp.rfind("rgbw:", 0) == 0;
+}
+// RPC-Methode zum Baustein: "Light.", "RGB.", "RGBW.", sonst "Switch."
+const char *method_of(const std::string &comp) {
+  return comp.rfind("light:", 0) == 0 ? "Light." : comp.rfind("rgbw:", 0) == 0 ? "RGBW." : comp.rfind("rgb:", 0) == 0 ? "RGB." : "Switch.";
+}
+
+// Kanaele aus Shelly.GetStatus (switch:N mit output/apower/aenergy, light:N/rgb:N/rgbw:N mit output/brightness)
 std::vector<ShbChannel> parse_status(JsonObjectConst r) {
   std::vector<ShbChannel> out;
   for (JsonPairConst kv : r) {
     std::string k = kv.key().c_str();
-    bool sw = k.rfind("switch:", 0) == 0, li = k.rfind("light:", 0) == 0;
+    bool sw = k.rfind("switch:", 0) == 0, li = is_light(k);
     if (!sw && !li) continue;
     JsonObjectConst v = kv.value().as<JsonObjectConst>();
     ShbChannel c;
@@ -248,6 +262,15 @@ std::vector<ShbChannel> parse_status(JsonObjectConst r) {
     c.known = v["output"].is<bool>();
     c.on = v["output"] | false;
     if (li && v["brightness"].is<int>()) c.bri = v["brightness"];
+    JsonArrayConst rgb = v["rgb"];
+    if (li && rgb.size() == 3) {   // Farbe -> Farbton/Saettigung (nur Anzeige)
+      float rr = (rgb[0] | 0) / 255.0f, gg = (rgb[1] | 0) / 255.0f, bb = (rgb[2] | 0) / 255.0f;
+      float mx = std::max(rr, std::max(gg, bb)), mn = std::min(rr, std::min(gg, bb)), d = mx - mn;
+      float h = 0;
+      if (d > 0) h = mx == rr ? 60 * fmodf((gg - bb) / d, 6) : mx == gg ? 60 * ((bb - rr) / d + 2) : 60 * ((rr - gg) / d + 4);
+      c.hue = h < 0 ? h + 360 : h;
+      c.sat = mx > 0 ? d / mx * 100 : 0;
+    }
     if (v["apower"].is<float>()) c.power = v["apower"];
     if (v["aenergy"]["total"].is<float>()) c.energy = v["aenergy"]["total"].as<float>() / 1000.0f;
     out.push_back(c);
@@ -279,8 +302,13 @@ void fill_view(const Dev &d, const ShbChannel &c, ControlView &v) {
   v.model = d.model;
   v.vendor = "Shelly";
   v.description = "Bluetooth";
-  bool light = c.comp.rfind("light:", 0) == 0;
+  bool light = is_light(c.comp);
   v.kind = light ? CTL_LIGHT : CTL_SWITCH;
+  if (light && c.hue >= 0) {   // RGB/RGBW: Kachel in der Farbe des Lichts
+    v.hue = c.hue;
+    v.sat = c.sat;
+    v.cmode = "hs";
+  }
   v.has_bri = light;
   v.bri_max = 100;
   v.bri = light ? c.bri : -1;
@@ -291,6 +319,19 @@ void fill_view(const Dev &d, const ShbChannel &c, ControlView &v) {
   if (!isnan(c.power)) {
     v.info = fmt_num(c.power, c.power < 10 ? 1 : 0) + " W";
     if (!isnan(c.energy)) v.info += "  ·  " + fmt_num(c.energy, 2) + " kWh";
+  }
+  // Messwerte (Plus Uni / Plus Add-on) in die Unterzeile der Kachel
+  for (auto &s : d.sens) {
+    std::string t;
+    int n = atoi(s.comp.c_str() + s.comp.find(':') + 1);
+    switch (s.kind) {
+      case 'V': t = fmt_num(s.val, 2) + " V"; break;
+      case 'T': t = fmt_num(s.val, 1) + " °C"; break;
+      case 'H': case 'P': t = fmt_num(s.val, 0) + " %"; break;
+      case 'C': t = std::to_string((long)lroundf(s.val)); break;
+      case 'I': t = std::string(tr("Eingang")) + " " + std::to_string(n + 1) + " " + (s.val > 0.5f ? tr("an") : tr("aus")); break;
+    }
+    if (!t.empty()) v.info += (v.info.empty() ? "" : "  ·  ") + t;
   }
 }
 
@@ -572,9 +613,9 @@ void shb_connect_now() {
       info_ok = true;
     }
     for (auto &m : job.cmds) {
-      bool light = m.comp.rfind("light:", 0) == 0;
+      bool light = is_light(m.comp);
       std::string id = m.comp.substr(m.comp.find(':') + 1);
-      std::string method = std::string(light ? "Light." : "Switch.") + (m.on < 0 ? "Toggle" : "Set");
+      std::string method = std::string(method_of(m.comp)) + (m.on < 0 ? "Toggle" : "Set");
       std::string params = "{\"id\":" + id + (m.on >= 0 ? std::string(",\"on\":") + (m.on ? "true" : "false") : "") +
                            (light && m.bri >= 0 ? ",\"brightness\":" + std::to_string(m.bri) : "") + "}";
       if (!rpc(c, method, params, job.pw, res, err, auth_needed)) break;

@@ -53,3 +53,47 @@ const char *cerbo_source_text(int src);            // aktiver AC-Eingang: "Netz"
 struct SatPoint;
 std::vector<SatPoint> cerbo_points();
 bool cerbo_set_relay(int idx, bool on);   // idx = Punktnummer (Relais 1 = 1); nur Relais mit Funktion "manuell"
+
+// Tanks und Temperatursensoren mit Art (Farbe/Symbol der Victron-Uebersicht, ui/ui_gxov.cpp). NAN/-1 = nicht gemeldet.
+struct CerboTank {
+  int inst = 0;              // Instanz am GX (Schluessel "gx:tank<inst>")
+  std::string name;
+  int fluid = -1;            // 0 Kraftstoff, 1 Frischwasser, 2 Grauwasser, 5 Schwarzwasser, 7 Diesel, 8 Fluessiggas …
+  float level = NAN;         // %
+  float remaining_l = NAN, capacity_l = NAN;
+};
+struct CerboTemp {
+  int inst = 0;              // Instanz am GX (Schluessel "gx:temp<inst>")
+  std::string name;
+  int type = -1;             // 0 Batterie, 1 Kuehlschrank, 2 allgemein, 3 Raum, 4 Aussen, 5 Warmwasser, 6 Gefrierfach
+  float t = NAN, hum = NAN;
+};
+std::vector<CerboTank> cerbo_tanks();
+std::vector<CerboTemp> cerbo_temps();
+
+// Meldungen des GX (Alarme, Warnungen, Infos) – wie die Glocke in GUI v2
+struct CerboNote {
+  int idx = 0;               // Platz am GX (Notifications/<idx>)
+  int type = 0;              // 0 Warnung, 1 Alarm, 2 Info
+  bool active = false;       // Zustand besteht noch
+  bool acked = false;        // quittiert
+  uint32_t time = 0;         // Unix-Sekunden
+  std::string desc, device, value;
+};
+std::vector<CerboNote> cerbo_notes();   // neueste zuerst
+int cerbo_notes_unacked();               // nicht quittierte (Zahl an der Leiste)
+bool cerbo_note_ack(int idx);            // eine quittieren
+bool cerbo_note_ack_all();               // alle quittieren
+
+// Einzelne GX-Pfade (Einstellungsseite der Victron-Uebersicht), z. B. "settings/0/Settings/SystemSetup/HasDcSystem".
+// cerbo_watch legt fest, welche Pfade gerade gebraucht werden (alte werden abgemeldet, neue abonniert und einmal
+// angefordert); leere Liste = keine. Werte kommen asynchron (cerbo_version aendert sich).
+struct CerboVal {
+  bool has = false;      // GX liefert einen gueltigen Wert (null = Punkt gibt es nicht)
+  bool is_str = false;
+  float num = NAN;
+  std::string str;
+};
+void cerbo_watch(const std::vector<std::string> &paths);
+bool cerbo_path_get(const std::string &path, CerboVal &out);   // false = nicht beobachtet
+bool cerbo_path_set(const std::string &path, float value);    // schreibt eine Zahl (W/…), zeigt sie gleich an

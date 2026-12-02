@@ -1,8 +1,18 @@
 // Farben, Schriften und kleine Bausteine der Panel-Oberflaeche
 #pragma once
 #include <lvgl.h>
+// UI_2X wie in app_config.h (rundes 720-px-Display); hier direkt aus dem Build-Schalter, weil theme.h auch in Quellen
+// ohne app_config.h steckt (Satelliten-Display)
+#ifndef UI_2X
+#if defined(P4_UI_ROUND) && P4_UI_ROUND
+#define UI_2X 1
+#else
+#define UI_2X 0
+#endif
+#endif
 #include "../fonts/fonts.h"
 #include "../fonts/icons.h"
+#include "../user_icons.h"
 #include "../i18n/i18n.h"
 
 // Uebersetzung: jeder Label-Text laeuft durch tr() (Texte ohne Uebersetzung bleiben unveraendert).
@@ -28,13 +38,32 @@
 #define C_GREEN     lv_color_hex(0x5BD38A)
 #define C_INK       lv_color_hex(0x1E1206)   // dunkle Schrift auf hellen Kacheln
 
+#if UI_2X   // rundes 720-px-Display: alles doppelt so gross (gleiche Aufteilung wie bei 360 px)
+#define F_SMALL  (&font_r2_32)
+#define F_BODY   (&font_r2_40)
+#define F_TITLE  (&font_r2_52)
+#define F_BIG    (&font_r2_80)
+#else
 #define F_SMALL  (&font_ui_16)
 #define F_BODY   (&font_ui_20)
 #define F_TITLE  (&font_ui_26)
 #define F_BIG    (&font_ui_40)
+#endif
+#if WITH_USER_ICONS
+// Laufzeit-Schrift mit eigenen Symbolen (PNG aus Flash/SD), faellt fuer alle eingebauten Zeichen auf font_icons_* zurueck
+// (Namen nach der normalen Groesse; bei UI_2X sind es 44/64/88 px)
+#define F_ICON_S (&user_icon_font_24)
+#define F_ICON_M (&user_icon_font_32)
+#define F_ICON_L (&user_icon_font_44)
+#elif UI_2X
+#define F_ICON_S (&font_icons_44)
+#define F_ICON_M (&font_icons_64)
+#define F_ICON_L (&font_icons_88)
+#else
 #define F_ICON_S (&font_icons_24)
 #define F_ICON_M (&font_icons_32)
 #define F_ICON_L (&font_icons_44)
+#endif
 
 void theme_init();
 

@@ -3,6 +3,7 @@
 
 #if WITH_CERBO
 #include <Arduino.h>
+#include <algorithm>
 #include <map>
 #include <math.h>
 #include <string.h>
@@ -47,6 +48,7 @@ static const char *SUBS[] = {
     "vebus/+/Ac/Out/#",                 // MultiPlus/Quattro: Wechselrichter-Ausgang
     "inverter/+/Ac/Out/#",              // Phoenix-Wechselrichter (VE.Direct)
     "inverter/+/State",
+    "inverter/+/Mode",                  // 2 ein, 4 aus, 5 ECO (schaltbar ueber den GX)
     "inverter/+/Dc/0/Voltage",
     "inverter/+/CustomName",
     "inverter/+/ProductName",
@@ -83,6 +85,8 @@ static const char *SUBS[] = {
     "alternator/+/Dc/#",
     "alternator/+/CustomName",
     "alternator/+/ProductName",
+    // Meldungen des GX (Alarme, Warnungen, Infos) fuer die Victron-Uebersicht (ui/ui_gxov.cpp, Unterseite Meldungen)
+    "platform/0/Notifications/+/#",
 };
 
 enum { T_SOLAR, T_GRID, T_CHARGER, T_BATTERY, T_DC, T_INVERTER, T_COUNT };
@@ -125,7 +129,15 @@ struct GxInput {
   std::string custom, product;
 };
 
+// Meldung des GX (com.victronenergy.platform /Notifications/<n>/…)
+struct GxNote {
+  int type = -1, active = -1, acked = -1;   // Type: 0 Warnung, 1 Alarm, 2 Info
+  uint32_t time = 0;                        // DateTime (Unix-Sekunden)
+  std::string desc, device, value;
+};
+
 struct Data {
+  std::map<int, GxNote> note;
   std::map<int, GxRelay> relay;
   std::map<int, GxTank> tank;
   std::map<int, GxTemp> temp;
@@ -152,6 +164,7 @@ struct Data {
   // Wechselrichter: eigenstaendig (Dienst inverter/multi) oder Ausgang eines MultiPlus/Quattro (vebus)
   bool inv = false;
   int inv_state = -1;
+  int inv_inst = -1, inv_mode = -1;   // Phoenix am VE.Direct (Dienst "inverter"): Instanz und Modus 2/4/5
   float inv_p = NAN, inv_v = NAN, inv_i = NAN, inv_dc_v = NAN;
   std::string inv_custom, inv_product;
   float vb_out_p = NAN, vb_out_v = NAN, vb_out_i = NAN;
@@ -179,6 +192,16 @@ static esp_mqtt_client_handle_t s_client = nullptr;
 static std::string s_c_host, s_c_id, s_c_user, s_c_pass;   // muessen leben, solange der Client laeuft
 // Schreibauftraege (W/<portal>/<pfad>, Inhalt) - sendet nur der Cerbo-Task, dem der Client gehoert
 static std::vector<std::pair<std::string, std::string>> s_wq;
+// Beobachtete Einzelpfade (GX-Einstellungsseite der Victron-Uebersicht): nur solange die Seite offen ist. Abonnieren,
+// Abmelden und Wert anfordern (R/…) erledigt der Cerbo-Task.
+struct GxVal {
+  bool has = false, is_str = false;
+  float num = NAN;
+  std::string str;
+};
+static std::map<std::string, GxVal> s_watch;
+static std::vector<std::string> s_w_sub, s_w_unsub;
+static volatile bool s_w_resub = false;   // nach (Wieder-)Verbinden alle beobachteten Pfade neu abonnieren
 
 static void set_status(const std::string &s) {
   Lock l;
@@ -307,6 +330,31 @@ static void handle(const std::string &topic, const char *payload, size_t len) {
     log_i("Cerbo GX: Portal-ID %s", portal.c_str());
   }
   Data &d = s_d;
+  if (!s_watch.empty()) {   // beobachteter Einzelpfad (Einstellungsseite)
+    auto w = s_watch.find(topic.substr(a + 1));
+    if (w != s_watch.end()) {
+      GxVal &x = w->second;
+      std::string s(payload, len);
+      size_t k = s.find("\"value\"");
+      k = k == std::string::npos ? k : s.find(':', k);
+      if (k != std::string::npos) {
+        k++;
+        while (k < s.size() && (s[k] == ' ' || s[k] == '\t')) k++;
+      }
+      x = GxVal();
+      if (k != std::string::npos && k < s.size() && s[k] != 'n' && s[k] != '[' && s[k] != '{') {
+        x.has = true;
+        if (s[k] == '"') {
+          x.is_str = true;
+          x.str = str;
+        } else {
+          x.num = v;
+          x.has = !isnan(v);
+        }
+      }
+      s_ver++;
+    }
+  }
   if (svc == "system") {
     if (path == "Serial") return;
     else if (path == "Dc/Pv/Power") { d.pv_w = v; d.seen[T_SOLAR] = true; }
@@ -350,6 +398,27 @@ static void handle(const std::string &topic, const char *payload, size_t len) {
     }
     if (!strcmp(r, "Function")) d.relay[n].func = to_int(v);
     else if (!strcmp(r, "CustomName")) d.relay[n].name = str;
+    else return;
+  } else if (svc == "platform") {
+    // Notifications/<n>/<Feld>; Zaehler (NumberOf…) und AcknowledgeAll braucht das Panel nicht
+    if (path.rfind("Notifications/", 0) != 0) return;
+    const char *r = path.c_str() + 14;
+    if (*r < '0' || *r > '9') return;
+    int n = atoi(r);
+    const char *sl = strchr(r, '/');
+    if (!sl || n < 0 || n > 63) return;
+    const char *f = sl + 1;
+    GxNote &x = d.note[n];
+    if (!strcmp(f, "Type")) x.type = isnan(v) ? -1 : to_int(v);
+    else if (!strcmp(f, "Active")) x.active = isnan(v) ? -1 : to_int(v);
+    else if (!strcmp(f, "Acknowledged")) x.acked = isnan(v) ? -1 : to_int(v);
+    else if (!strcmp(f, "DateTime")) {
+      // Sekunden passen nicht genau in float: Zahl direkt aus dem Inhalt lesen ({"value": 1795874121})
+      const char *p = (const char *)memchr(payload, ':', len);
+      x.time = p ? (uint32_t)strtoul(p + 1, nullptr, 10) : 0;
+    } else if (!strcmp(f, "Description")) x.desc = str;
+    else if (!strcmp(f, "DeviceName")) x.device = str;
+    else if (!strcmp(f, "Value")) x.value = str;
     else return;
   } else if (svc == "tank") {
     GxTank &t = d.tank[inst];
@@ -418,6 +487,11 @@ static void handle(const std::string &topic, const char *payload, size_t len) {
     else if (path == "Ac/Out/L1/V") d.inv_v = v;
     else if (path == "Ac/Out/L1/I") d.inv_i = v;
     else if (path == "State") d.inv_state = to_int(v);
+    else if (path == "Mode" && svc == "inverter") {   // Phoenix (VE.Direct): 2 ein, 4 aus, 5 ECO
+      int m = to_int(v);
+      d.inv_mode = (m == 2 || m == 4 || m == 5) ? m : -1;
+      d.inv_inst = inst;
+    }
     else if (path == "Dc/0/Voltage") d.inv_dc_v = v;
     else if (path == "CustomName") d.inv_custom = str;
     else if (path == "ProductName") d.inv_product = str;
@@ -465,6 +539,7 @@ static void mqtt_event(void *, esp_event_base_t, int32_t id, void *data) {
       s_connected = true;
       s_full = true;
       s_ka_ms = 0;
+      s_w_resub = true;
       subscribe_all();
       set_status(tr("Verbunden, warte auf Daten …"));
       log_i("Cerbo GX verbunden");
@@ -574,6 +649,32 @@ static void send_keepalive() {
 
 static bool s_task_on = false;   // Task laeuft nur, solange ein GX eingerichtet ist (spart internen RAM)
 
+// Beobachtete Einzelpfade: abonnieren + aktuellen Wert anfordern bzw. abmelden (nur im Cerbo-Task)
+static void watch_pump(const std::string &portal) {
+  std::vector<std::string> sub, unsub;
+  {
+    Lock l;
+    if (s_w_resub) {
+      s_w_resub = false;
+      s_w_sub.clear();
+      for (auto &kv : s_watch) sub.push_back(kv.first);
+    } else {
+      sub.swap(s_w_sub);
+    }
+    unsub.swap(s_w_unsub);
+  }
+  for (auto &p : unsub) {
+    bool base = false;   // von den festen Abos abgedeckte Pfade nicht abmelden
+    for (const char *t : SUBS) base |= p == t;
+    if (!base) esp_mqtt_client_unsubscribe(s_client, ("N/" + portal + "/" + p).c_str());
+  }
+  for (auto &p : sub) {
+    esp_mqtt_client_subscribe(s_client, ("N/" + portal + "/" + p).c_str(), 0);
+    std::string r = "R/" + portal + "/" + p;   // GX schickt den aktuellen Wert
+    esp_mqtt_client_enqueue(s_client, r.c_str(), "", 0, 0, 0, true);
+  }
+}
+
 static void cerbo_task(void *) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -613,6 +714,14 @@ static void cerbo_task(void *) {
     }
     if (have_portal)
       for (auto &w : wq) esp_mqtt_client_enqueue(s_client, w.first.c_str(), w.second.c_str(), w.second.size(), 0, 0, true);
+    if (have_portal) {
+      std::string portal;
+      {
+        Lock l;
+        portal = s_portal;
+      }
+      watch_pump(portal);
+    }
     if (have_portal && (s_full || !s_ka_ms || now - s_ka_ms >= KEEPALIVE_MS)) {
       s_ka_ms = now ? now : 1;
       send_keepalive();
@@ -672,6 +781,10 @@ static bool tile(int t, VictronInfo &v) {
     v.can_limit = !isnan(d.chg_limit);
     v.can_mode = d.chg_mode >= 0;
     v.mode_set = 1;
+  } else if (t == T_INVERTER && d.inv && d.inv_inst >= 0 && d.inv_mode >= 0) {   // Phoenix am GX (VE.Direct)
+    v.mode = d.inv_mode;
+    v.can_mode = true;
+    v.mode_set = 2;   // Ein (2) / Aus (4) / ECO (5) – gleiche Werte wie per Bluetooth
   }
   switch (t) {
     case T_SOLAR: {
@@ -736,6 +849,7 @@ static bool tile(int t, VictronInfo &v) {
       if (d.inv) {
         v.name = !d.inv_custom.empty() ? d.inv_custom : tr("Wechselrichter");
         v.state = d.inv_state;
+        if (d.inv_mode == 5 && d.inv_state == 9) v.state = VIC_STATE_ECO_ON;   // ECO mit Last (wie per Bluetooth)
         v.ac_w = d.inv_p;
         v.ac_v = d.inv_v;
         v.ac_i = d.inv_i;
@@ -933,6 +1047,10 @@ bool cerbo_set_mode(const std::string &key, int mode) {
       if (mode != 1 && mode != 4) return false;
       path = "charger/" + std::to_string(d.chg_inst) + "/Mode";
       d.chg_mode = mode;
+    } else if (t == T_INVERTER && d.inv && d.inv_inst >= 0 && d.inv_mode >= 0) {   // Phoenix am GX (VE.Direct)
+      if (mode != 2 && mode != 4 && mode != 5) return false;
+      path = "inverter/" + std::to_string(d.inv_inst) + "/Mode";
+      d.inv_mode = mode;   // gleich anzeigen, der GX bestaetigt mit dem neuen Wert
     } else {
       return false;
     }
@@ -1031,6 +1149,146 @@ std::vector<SatPoint> cerbo_points() {
   return r;
 }
 
+std::vector<CerboTank> cerbo_tanks() {
+  std::vector<CerboTank> r;
+  if (!s_mtx || s_cfg.host.empty()) return r;
+  Lock l;
+  for (auto &it : s_d.tank) {
+    const GxTank &x = it.second;
+    if (isnan(x.level)) continue;
+    CerboTank t;
+    t.inst = it.first;
+    t.name = gx_name(x.custom, fluid_text(x.fluid));
+    t.fluid = x.fluid;
+    t.level = x.level;
+    t.remaining_l = isnan(x.remaining) ? NAN : x.remaining * 1000;   // GX meldet m3
+    t.capacity_l = isnan(x.capacity) ? NAN : x.capacity * 1000;
+    r.push_back(t);
+  }
+  return r;
+}
+
+std::vector<CerboTemp> cerbo_temps() {
+  std::vector<CerboTemp> r;
+  if (!s_mtx || s_cfg.host.empty()) return r;
+  Lock l;
+  for (auto &it : s_d.temp) {
+    const GxTemp &x = it.second;
+    if (isnan(x.t)) continue;
+    CerboTemp t;
+    t.inst = it.first;
+    t.name = gx_name(x.custom, temp_text(x.type));
+    t.type = x.type;
+    t.t = x.t;
+    t.hum = x.hum;
+    r.push_back(t);
+  }
+  return r;
+}
+
+std::vector<CerboNote> cerbo_notes() {
+  std::vector<CerboNote> r;
+  if (!s_mtx || s_cfg.host.empty()) return r;
+  {
+    Lock l;
+    for (auto &it : s_d.note) {
+      const GxNote &x = it.second;
+      if (x.type < 0 || x.desc.empty()) continue;   // leerer bzw. geloeschter Platz
+      CerboNote n;
+      n.idx = it.first;
+      n.type = x.type;
+      n.active = x.active == 1;
+      n.acked = x.acked == 1;
+      n.time = x.time;
+      n.desc = x.desc;
+      n.device = x.device;
+      n.value = x.value;
+      r.push_back(n);
+    }
+  }
+  std::sort(r.begin(), r.end(), [](const CerboNote &a, const CerboNote &b) { return a.time > b.time; });
+  return r;
+}
+
+int cerbo_notes_unacked() {
+  if (!s_mtx || s_cfg.host.empty()) return 0;
+  Lock l;
+  int n = 0;
+  for (auto &it : s_d.note) n += it.second.type >= 0 && !it.second.desc.empty() && it.second.acked == 0;
+  return n;
+}
+
+bool cerbo_note_ack(int idx) {
+  {
+    Lock l;
+    auto it = s_d.note.find(idx);
+    if (it == s_d.note.end() || it->second.acked != 0) return false;
+    it->second.acked = 1;   // gleich anzeigen, der GX bestaetigt
+    s_ver++;
+  }
+  return queue_write("platform/0/Notifications/" + std::to_string(idx) + "/Acknowledged", "1");
+}
+
+void cerbo_watch(const std::vector<std::string> &paths) {
+  if (!s_mtx) return;
+  Lock l;
+  for (auto it = s_watch.begin(); it != s_watch.end();) {
+    if (std::find(paths.begin(), paths.end(), it->first) == paths.end()) {
+      s_w_unsub.push_back(it->first);
+      it = s_watch.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (auto &p : paths)
+    if (!p.empty() && !s_watch.count(p) && s_watch.size() < 64) {
+      s_watch[p] = GxVal();
+      s_w_sub.push_back(p);
+    }
+  if (s_watch.empty()) {   // Seite zu: Speicher freigeben
+    std::vector<std::string>().swap(s_w_sub);
+  }
+}
+
+bool cerbo_path_get(const std::string &path, CerboVal &out) {
+  if (!s_mtx) return false;
+  Lock l;
+  auto it = s_watch.find(path);
+  if (it == s_watch.end()) return false;
+  out.has = it->second.has;
+  out.is_str = it->second.is_str;
+  out.num = it->second.num;
+  out.str = it->second.str;
+  return true;
+}
+
+bool cerbo_path_set(const std::string &path, float value) {
+  if (isnan(value) || path.empty()) return false;
+  char b[24];
+  if (fabsf(value - roundf(value)) < 1e-6f) snprintf(b, sizeof(b), "%ld", (long)lroundf(value));
+  else snprintf(b, sizeof(b), "%.4g", (double)value);
+  {
+    Lock l;
+    auto it = s_watch.find(path);
+    if (it != s_watch.end() && !it->second.is_str) {   // gleich anzeigen, der GX bestaetigt mit dem neuen Wert
+      it->second.num = value;
+      it->second.has = true;
+      s_ver++;
+    }
+  }
+  return queue_write(path, b);
+}
+
+bool cerbo_note_ack_all() {
+  {
+    Lock l;
+    for (auto &it : s_d.note)
+      if (it.second.acked == 0) it.second.acked = 1;
+    s_ver++;
+  }
+  return queue_write("platform/0/Notifications/AcknowledgeAll", "1");
+}
+
 bool cerbo_set_relay(int idx, bool on) {
   int n = idx - 1;
   {
@@ -1069,6 +1327,15 @@ bool cerbo_set_limit(const std::string &, float) { return false; }
 bool cerbo_set_mode(const std::string &, int) { return false; }
 std::vector<SatPoint> cerbo_points() { return {}; }
 bool cerbo_set_relay(int, bool) { return false; }
+std::vector<CerboTank> cerbo_tanks() { return {}; }
+std::vector<CerboTemp> cerbo_temps() { return {}; }
+std::vector<CerboNote> cerbo_notes() { return {}; }
+int cerbo_notes_unacked() { return 0; }
+bool cerbo_note_ack(int) { return false; }
+bool cerbo_note_ack_all() { return false; }
+void cerbo_watch(const std::vector<std::string> &) {}
+bool cerbo_path_get(const std::string &, CerboVal &) { return false; }
+bool cerbo_path_set(const std::string &, float) { return false; }
 
 #endif
 

@@ -34,6 +34,7 @@ const char *bms_model_text(BmsModel m) {
     case BMS_RENOGY_SHUNT: return "Renogy Smart Shunt";
     case BMS_BLUETTI: return "Bluetti";
     case BMS_ALLPOWERS: return "Allpowers";
+    case BMS_BRIGHTEMS: return "BrightEMS (Fossibot/AFERIY)";
     case BMS_ANKER: return "Anker SOLIX";
     case BMS_ANKER_C300: return "Anker SOLIX C300";
     case BMS_ANKER_G2: return "Anker SOLIX Gen 2";
@@ -77,6 +78,7 @@ BmsDev bms_dev_of(BmsModel m) {
     case BMS_RENOGY_SHUNT: return BMS_DEV_SHUNT;
     case BMS_BLUETTI:
     case BMS_ALLPOWERS:
+    case BMS_BRIGHTEMS:
     case BMS_ANKER:
     case BMS_ANKER_C300:
     case BMS_ANKER_G2:
@@ -215,6 +217,7 @@ struct Bat {
   int cycles = -1;
   std::vector<uint16_t> cell_mv;
   float hum = NAN, press = NAN, pm25 = NAN;   // Klima-Sensor (Ruuvi)
+  float acc[3] = {NAN, NAN, NAN};             // Ruuvi Format 5: Beschleunigung in g (Wasserwaage)
   int co2 = -1;
   // Simarine STRx: letzte Metadaten (Scan-Antwort) und Schutz gegen wiederholte Pakete
   bool sm_meta = false, sm_secure = false, sm_seen = false;
@@ -1375,6 +1378,7 @@ static BmsModel renogy_detect(const std::string &un, uint16_t mid) {
 namespace {   // dateilokal (ODR)
 struct RuuviVals {
   float t = NAN, h = NAN, p = NAN, bat = NAN, pm = NAN;
+  float acc[3] = {NAN, NAN, NAN};   // g (Format 5, Byte 7-12, mg int16)
   int co2 = -1;
 };
 }  // namespace
@@ -1393,6 +1397,8 @@ static bool ruuvi_parse(const std::string &md, RuuviVals &r) {
       if (d[0] == 5) {
         uint16_t mv = u16(13) >> 5;
         if (mv != 2047) r.bat = (mv + 1600) / 1000.0f;
+        for (int k = 0; k < 3; k++)
+          if (u16(7 + 2 * k) != 0x8000) r.acc[k] = (int16_t)u16(7 + 2 * k) / 1000.0f;
       } else {
         if (u16(7) != 0xFFFF) r.pm = u16(7) * 0.1f;
         if (u16(9) != 0xFFFF) r.co2 = u16(9);
@@ -1460,7 +1466,8 @@ static bool sbot_parse(const NimBLEAdvertisedDevice *dev, RuuviVals &r, int &bat
 static void ruuvi_take(Bat &b, const RuuviVals &v, int rssi) {
   auto moved = [](float a, float b, float d) { return isfinite(a) != isfinite(b) || (isfinite(a) && fabsf(a - b) >= d); };
   bool ch = !b.has || moved(v.t, b.temp, 0.05f) || moved(v.h, b.hum, 0.5f) || moved(v.p, b.press, 0.5f) ||
-            moved(v.pm, b.pm25, 0.5f) || v.co2 != b.co2 || !b.last_ms || millis() - b.last_ms > 60000;
+            moved(v.pm, b.pm25, 0.5f) || v.co2 != b.co2 ||
+            moved(v.acc[0], b.acc[0], 0.004f) || moved(v.acc[1], b.acc[1], 0.004f) || moved(v.acc[2], b.acc[2], 0.004f) || !b.last_ms || millis() - b.last_ms > 60000;
   if (!b.has) logf("%s: %.1f °C, %.0f %%, %.0f hPa", b.name.c_str(), v.t, v.h, v.p);
   b.temp = v.t;
   b.hum = v.h;
@@ -1468,6 +1475,7 @@ static void ruuvi_take(Bat &b, const RuuviVals &v, int rssi) {
   b.volt = v.bat;
   b.pm25 = v.pm;
   b.co2 = v.co2;
+  for (int k = 0; k < 3; k++) b.acc[k] = v.acc[k];
   b.rssi = rssi;
   b.has = true;
   b.flags = 0x01;
@@ -1860,6 +1868,10 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
     if (model == BMS_UNKNOWN) model = renogy_detect(un, mid);
     if (model == BMS_UNKNOWN && bluetti_name(un)) model = BMS_BLUETTI;   // vor JBD (gleicher Dienst 0xFF00)
     if (model == BMS_UNKNOWN && un.find("ALLPOWERS") != std::string::npos) model = BMS_ALLPOWERS;
+#if BMS_BRIGHTEMS_ON
+    if (model == BMS_UNKNOWN && brightems_detect(un, dev->isAdvertisingService(NimBLEUUID((uint16_t)0xA002))))
+      model = BMS_BRIGHTEMS;
+#endif
     if (model == BMS_UNKNOWN) model = anker_detect(un, dev->haveManufacturerData() ? dev->getManufacturerData() : std::string());
 #if BMS_ECOFLOW_ON
     if (model == BMS_UNKNOWN && mid == 0xB5B5) model = ecoflow_detect(dev->getManufacturerData(), ef_sn, ef_enc);
@@ -1957,6 +1969,7 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
       case BMS_RENOGY_SHUNT: on = BMS_RENOGY_DEV_ON; break;
       case BMS_BLUETTI: on = BMS_BLUETTI_ON; break;
       case BMS_ALLPOWERS: on = BMS_ALLPOWERS_ON; break;
+      case BMS_BRIGHTEMS: on = BMS_BRIGHTEMS_ON; break;
       case BMS_ANKER:
       case BMS_ANKER_C300:
       case BMS_ANKER_G2:
@@ -2204,6 +2217,9 @@ void bms_connect_now() {
 #endif
 #if BMS_ALLPOWERS_ON
     case BMS_ALLPOWERS: good = allpowers_connect(copy, c); break;
+#endif
+#if BMS_BRIGHTEMS_ON
+    case BMS_BRIGHTEMS: good = brightems_connect(copy, c); break;
 #endif
 #if BMS_ANKER_ON
     case BMS_ANKER:
@@ -3306,6 +3322,69 @@ void bms_poll_now() {
       pq_note(nullptr, 0, true, f);
     }
 #endif
+#if BMS_BRIGHTEMS_ON
+  } else if (model == BMS_BRIGHTEMS) {
+    // BrightEMS (bms_ps.inc): Statusregister lesen, ggf. AC/DC schalten und nochmal lesen
+    int8_t wac = -1, wdc = -1;
+    bool lo = false;
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (b) {
+        wac = b->want_ac;
+        wdc = b->want_dc;
+        lo = b->rid == 1;
+      }
+    }
+    std::string f;
+    bool got = be_read(mac, wr, lo, f);
+    if (got && (wac >= 0 || wdc >= 0)) {
+      if (wac >= 0) be_write(mac, wr, BE_REG_AC, wac ? 1 : 0, lo);
+      if (wdc >= 0) be_write(mac, wr, BE_REG_DC, wdc ? 1 : 0, lo);
+      std::string f2;
+      if (be_read(mac, wr, lo, f2)) f = f2;
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (b) {
+        logf("%s: Ausgang geschaltet (AC %d, DC %d)", b->name.c_str(), wac, wdc);
+        if (b->want_ac == wac) b->want_ac = -1;
+        if (b->want_dc == wdc) b->want_dc = -1;
+      }
+    }
+    if (got) {
+      auto rg = [&](int i) -> int {
+        size_t o = 6 + 2 * (size_t)i;
+        return o + 1 < f.size() ? ((uint8_t)f[o] << 8 | (uint8_t)f[o + 1]) : -1;
+      };
+      auto wv = [&](int i) -> float { int x = rg(i); return x < 0 ? NAN : (float)x; };
+      int sr = rg(BE_REG_SOC);
+      if (sr >= 0 && sr <= 1000) soc = sr / 10.0f;
+      ex.ps_ac_in = wv(3);
+      ex.ps_dc_in = wv(4);
+      ex.ps_in = wv(6);
+      ex.ps_out = wv(20);
+      int fl = rg(BE_REG_FLAGS);
+      if (fl >= 0) {
+        ex.ac_on = (fl >> 11) & 1;
+        ex.dc_on = (fl >> 10) & 1;
+      } else {
+        if (wac >= 0) ex.ac_on = wac;
+        if (wdc >= 0) ex.dc_on = wdc;
+      }
+      int rm = rg(59);
+      ex.remain = rm > 0 && rm < 60000 ? rm : -1;
+      ok = isfinite(soc);
+      if (!ok) pq_note(nullptr, 0, true, f);
+    } else {   // keine Antwort: beim naechsten Mal die andere Reihenfolge der Pruefsumme probieren
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (b) {
+        b->rid = lo ? 0 : 1;
+        logf("%s: BrightEMS ohne Antwort – naechste Abfrage mit Pruefsumme %s", b->name.c_str(),
+             b->rid ? "Low-Byte zuerst" : "High-Byte zuerst");
+      }
+    }
+#endif
 #if BMS_ANKER_ON
   } else if (is_anker(model)) {
     // Anker SOLIX (bms_ps.inc): Dauerverbindung – beim ersten Mal anmelden, dann schalten, Werte anfordern und auswerten
@@ -3798,11 +3877,12 @@ static BmsInfo info_of(const Bat &b) {
   i.ac_on = b.want_ac >= 0 ? b.want_ac : b.ex.ac_on;   // gewuenschter Zustand sofort anzeigen
   i.dc_on = b.want_dc >= 0 ? b.want_dc : b.ex.dc_on;
   i.can_ac = i.can_dc =
-      (b.model == BMS_BLUETTI && b.rid) || ((b.model == BMS_ALLPOWERS || is_anker(b.model) || is_ecoflow(b.model)) && b.has);
+      (b.model == BMS_BLUETTI && b.rid) || ((b.model == BMS_ALLPOWERS || b.model == BMS_BRIGHTEMS || is_anker(b.model) || is_ecoflow(b.model)) && b.has);
   i.remain_min = b.ex.remain;
   i.hum = b.hum;
   i.press = b.press;
   i.pm25 = b.pm25;
+  for (int k = 0; k < 3; k++) i.acc[k] = b.acc[k];
   i.co2 = b.co2;
   if (b.model == BMS_SIMARINE) {
     if (b.has) i.tank_pct[0] = (int)lroundf(b.sm_permille / 10.0f);

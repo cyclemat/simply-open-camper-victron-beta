@@ -24,6 +24,7 @@
 #include "../victron_ctl.h"
 #include "../truma.h"
 #include "../mopeka.h"
+#include "../tpms.h"
 #include "../sat/sat_display.h"
 #include "../devsetup.h"
 #include "../gx_find.h"
@@ -381,6 +382,38 @@ void h_state() {
     o["configured"] = f.configured;
   }
 
+#if WITH_TPMS
+  // Reifendruck (SuperSense TPMS, Beta): nur Werbepakete
+  JsonObject tp = d["tpms"].to<JsonObject>();
+  tp["scanning"] = tpms_discovery_running();
+  tp["max"] = TPMS_MAX;
+  JsonArray tps = tp["sensors"].to<JsonArray>();
+  for (auto &t : tpms_list()) {
+    JsonObject o = tps.add<JsonObject>();
+    o["id"] = t.id;
+    o["name"] = t.name;
+    o["pos"] = t.pos;
+    o["type"] = t.type;
+    o["has"] = t.has;
+    if (isfinite(t.bar)) o["bar"] = t.bar;
+    if (isfinite(t.temp)) o["temp"] = t.temp;
+    if (t.batt_mv >= 0) o["mv"] = t.batt_mv;
+    o["age"] = t.age_s;
+    o["status"] = tr_parts(t.status);
+  }
+  JsonArray tpf = tp["found"].to<JsonArray>();
+  for (auto &f : tpms_found()) {
+    JsonObject o = tpf.add<JsonObject>();
+    o["id"] = f.id;
+    o["name"] = f.name;
+    o["pos"] = f.pos;
+    o["type"] = f.type;
+    if (isfinite(f.bar)) o["bar"] = f.bar;
+    if (isfinite(f.temp)) o["temp"] = f.temp;
+    o["rssi"] = f.rssi;
+    o["configured"] = f.configured;
+  }
+#endif
 
 #if WITH_BMS
   JsonObject bm = d["bms"].to<JsonObject>();
@@ -568,6 +601,22 @@ void h_truma() {
 
 // Mopeka: {"scan":true} | {"add":{mac,name,tank}} | {"remove":mac} | {"rename":{mac,name}} |
 // {"tank":{mac,tank,empty,full,cap}} (tank 255 = eigene Masse)
+#if WITH_TPMS
+// Reifendruck: {"scan":true} | {"add":{id,name,pos}} | {"remove":id} | {"rename":{id,name}} | {"pos":{id,pos}}
+void h_tpms() {
+  JsonDocument d;
+  if (!body(d)) return;
+  if (d["scan"] | false) tpms_discovery_start();
+  if (!d["add"].isNull()) {
+    std::string err = tpms_add(d["add"]["id"] | "", d["add"]["name"] | "", d["add"]["pos"] | 0);
+    if (!err.empty()) return send_err(err.c_str());
+  }
+  if (d["remove"].is<const char *>()) tpms_remove(d["remove"].as<const char *>());
+  if (!d["rename"].isNull()) tpms_rename(d["rename"]["id"] | "", d["rename"]["name"] | "");
+  if (!d["pos"].isNull()) tpms_set_pos(d["pos"]["id"] | "", d["pos"]["pos"] | 0);
+  send_ok();
+}
+#endif
 
 void h_mopeka() {
   JsonDocument d;
@@ -811,6 +860,9 @@ void web_begin() {
 #endif
   s_srv.on("/api/truma", HTTP_POST, devsetup::guard(h_truma));
   s_srv.on("/api/mopeka", HTTP_POST, devsetup::guard(h_mopeka));
+#if WITH_TPMS
+  s_srv.on("/api/tpms", HTTP_POST, devsetup::guard(h_tpms));
+#endif
 #if WITH_BMS
   s_srv.on("/api/bms", HTTP_POST, devsetup::guard(h_bms));
 #endif
@@ -864,6 +916,7 @@ void setup() {
   });
   victron_begin();   // gespeicherte Bluetooth-Geraete
   mopeka_begin();    // Mopeka-Tanksensoren (Werbepakete, laeuft ueber den Bluetooth-Verteiler truma.cpp)
+  tpms_begin();      // Reifendruck (nur mit WITH_TPMS, sonst leer)
   bms_begin();       // Akkus mit BMS (Super B …): gespeicherte Geraete, Verbindung macht der Bluetooth-Task
   shb_begin();       // Shelly per Bluetooth (ab Werk aus): gespeicherte Geraete, Verbindung macht der Bluetooth-Task
   truma_begin();     // Bluetooth-Task: Truma LevelControl + Victron + Akkus, startet den Funk erst bei Bedarf

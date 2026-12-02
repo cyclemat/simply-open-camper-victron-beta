@@ -13,6 +13,9 @@
 // (A5 65 00 B1 01 01 00 <Bits> <Pruefwert>).
 //
 // Anker SOLIX (nach flip-dots/SolixBLE, MIT) und EcoFlow (nach rabits/ha-ef-ble, Apache-2.0): siehe weiter unten.
+//
+// BrightEMS (App "BrightEMS": Fossibot, AFERIY, Sydpower, ABOK) – Protokollwissen aus Ylianst/ESP-FBot
+// (Apache-2.0), eigene Umsetzung: siehe Abschnitt BrightEMS.
 #include <time.h>
 #include "esp_random.h"
 #include "mbedtls/aes.h"
@@ -343,6 +346,107 @@ static bool ap_switch(NimBLERemoteCharacteristic *wr, bool ac, bool dc, bool lig
   s[7] = (dc ? 0x01 : 0) | (ac ? 0x02 : 0) | (light ? 0x20 : 0);
   s[8] = (uint8_t)(113 - s[7] + (ac ? 4 : 0));
   return wr->writeValue(s, 9, false);
+}
+
+// ---------------------------------------------------------------- BrightEMS
+// Fossibot F2400/F3600 (Pro), AFERIY P210/P310, Sydpower N052/N066, ABOK Ark – alles, was mit der App "BrightEMS" laeuft.
+// Dienst 0xA002, Schreiben 0xC304 (ohne Bestaetigung), Antworten per Notify 0xC305 (in Stuecken, hier gesammelt).
+// Anfrage 8 Byte: 11 <Fn> <Register 2> <Anzahl bzw. Wert 2> <CRC-16/Modbus, laut Vorlage High-Byte zuerst>.
+// Fn 04 = Statusregister lesen (hier 0..79), Fn 06 = ein Register schreiben.
+// Antwort: 11 <Fn> <4 Byte> und ab Byte 6 die Register, je 2 Byte Big Endian.
+// Statusregister: 3 AC rein W, 4 DC rein W, 6 rein gesamt W, 20 raus gesamt W, 41 Schalterbits (9 USB, 10 DC, 11 AC,
+// 12 Licht), 56 Ladezustand in 0,1 %, 58 Minuten bis voll, 59 Minuten bis leer.
+// Schalten (Fn 06, Wert 1/0): 24 USB, 25 DC, 26 AC, 27 Licht. Hier nur AC und DC (wie bei den anderen Power Stations).
+// UNGETESTET (kein Geraet zum Testen). Bekommt sie keine Antwort, probiert die naechste Abfrage die andere
+// Byte-Reihenfolge der Pruefsumme.
+enum { BE_REG_FLAGS = 41, BE_REG_SOC = 56, BE_REG_DC = 25, BE_REG_AC = 26 };
+
+// Werbename "FOSSIBOT…", "SYDPOWER…", "AFERIY…", "POWER-…" bzw. beworbener Dienst 0xA002
+static bool brightems_detect(const std::string &un, bool svc_a002) {
+  if (svc_a002) return true;
+  if (un.rfind("FOSSIBOT", 0) == 0 || un.rfind("SYDPOWER", 0) == 0 || un.rfind("AFERIY", 0) == 0) return true;
+  return un.size() > 5 && un.rfind("POWER", 0) == 0 && (un[5] == '-' || un[5] == '_' || un[5] == ' ' ||
+                                                        isdigit((unsigned char)un[5]));
+}
+
+static bool brightems_connect(Bat &b, NimBLEClient *c) {
+  if (generic_connect(b, c, 0xA002, 0xC305, 0xC304, "BrightEMS")) {
+    b.wr_resp = false;   // wie die Vorlage: ohne Bestaetigung
+    return true;
+  }
+  logf("%s: BrightEMS-Dienst A002 mit C304/C305 fehlt", b.name.c_str());
+  return false;
+}
+
+static void be_req(uint8_t fn, uint16_t reg, uint16_t val, bool crc_lo_first, uint8_t q[8]) {
+  q[0] = 0x11;
+  q[1] = fn;
+  q[2] = (uint8_t)(reg >> 8);
+  q[3] = (uint8_t)reg;
+  q[4] = (uint8_t)(val >> 8);
+  q[5] = (uint8_t)val;
+  uint16_t c = mb_crc(q, 6);
+  q[6] = crc_lo_first ? (uint8_t)c : (uint8_t)(c >> 8);
+  q[7] = crc_lo_first ? (uint8_t)(c >> 8) : (uint8_t)c;
+}
+
+// Statusregister 0..79 lesen; out = Antwort ab 11 04. false = keine (vollstaendige) Antwort in 3 s
+static bool be_read(const std::string &mac, NimBLERemoteCharacteristic *wr, bool crc_lo_first, std::string &out) {
+  uint8_t q[8];
+  be_req(0x04, 0, 80, crc_lo_first, q);
+  bool resp = false;
+  {
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    b->rx.clear();
+    resp = b->wr_resp;
+  }
+  if (!pq_write(wr, q, 8, resp)) {
+    pq_note(q, 8, false, std::string());
+    return false;
+  }
+  const size_t need = 6 + 2 * 60;   // bis Register 59
+  std::string rx;
+  size_t seen = 0;
+  uint32_t last = millis();
+  for (uint32_t t0 = millis(); millis() - t0 < 3000;) {
+    delay(30);
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return false;
+      rx = b->rx;
+    }
+    if (rx.size() != seen) {
+      seen = rx.size();
+      last = millis();
+      continue;
+    }
+    size_t st = rx.find("\x11\x04");
+    if (st != std::string::npos && rx.size() - st >= need && millis() - last > 120) {
+      out = rx.substr(st);
+      return true;
+    }
+  }
+  pq_note(q, 8, true, rx);
+  return false;
+}
+
+// Ein Register schreiben (Fn 06), danach kurz Pause
+static bool be_write(const std::string &mac, NimBLERemoteCharacteristic *wr, uint16_t reg, uint16_t val, bool crc_lo_first) {
+  uint8_t q[8];
+  be_req(0x06, reg, val, crc_lo_first, q);
+  bool resp = false;
+  {
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    resp = b->wr_resp;
+  }
+  bool w = pq_write(wr, q, 8, resp);
+  delay(600);
+  return w;
 }
 
 // ---------------------------------------------------------------- Anker SOLIX

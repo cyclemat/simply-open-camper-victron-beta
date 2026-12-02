@@ -26,6 +26,7 @@ enum BleProto : uint8_t {
   BLE_P_SAT = 0x10,      // Satelliten, die ihre Werte per Bluetooth senden
   BLE_P_HYMER = 0x20,    // Hymer Connect (SCU im Fahrzeug, gekoppelt)
   BLE_P_BMS = 0x40,      // Akkus mit BMS per Bluetooth (Super B …), nur mit WITH_BMS
+  BLE_P_TPMS = 0x80,     // Reifendruck (SuperSense TPMS), nur mit WITH_TPMS
 };
 #define BLE_P_DEFAULT (BLE_P_TRUMA | BLE_P_MOPEKA | BLE_P_VICTRON)
 
@@ -49,6 +50,9 @@ struct Settings {
   uint8_t dim_level = 10;      // %, 0 = Display aus
   uint8_t saver = 0;           // SaverMode: Ruhezustand
   bool saver_recolor = true;   // Huepfendes Logo: Farbe beim Abprallen wechseln
+  bool bar_min = false;        // Kopfleiste: nur das Einstellungs-Symbol (ohne Reiter, Uhr, Statussymbole);
+                               // Seiten wechseln dann nur durch Wischen, unten zeigen Punkte die Seite
+                               // (wie open-simple-HA Display)
   String tz;
   // LED-Ring (nur Boards mit UI_LEDRING, z. B. CrowPanel 1.46")
   bool ring_knob = true;       // beim Drehen zeigt ein Lichtpunkt die Stelle in der Geraeteliste

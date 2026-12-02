@@ -13,6 +13,7 @@ enum SatMode : uint8_t {
   SAT_M_MQTT = 0x01,   // an einen MQTT-Broker (auch Home Assistant)
   SAT_M_UDP = 0x02,    // UDP-Pakete ins WLAN (Broadcast oder feste Panel-IP), ohne Broker
   SAT_M_BLE = 0x04,    // Bluetooth-Werbepakete direkt ans Panel, ohne WLAN
+  SAT_M_RS485 = 0x08,  // Kabel (RS485-Wandler an einer seriellen Schnittstelle), das Panel fragt ab – siehe sat_proto.h
 };
 
 struct SatConfig {
@@ -28,6 +29,9 @@ struct SatConfig {
   uint8_t modes = 0;            // SatMode-Bits (ab Werk keine; Einrichtung per Knopf schaltet UDP ein)
   String udp_target;            // leer = Broadcast, sonst IP des Panels
   String ble_pw;                // Satelliten-Passwort (wie im Panel, verschluesselt die Pakete), leer = "panelsat"
+  // RS485 (ab Werk aus): Hardware-UART und GPIOs des Wandlers; DE nur fuer Wandler ohne automatische Umschaltung
+  int8_t rs_uart = 1, rs_rx = -1, rs_tx = -1, rs_de = -1;
+  uint32_t rs_baud = 115200;
 };
 
 extern SatConfig g_sat;

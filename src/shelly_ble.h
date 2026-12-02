@@ -22,9 +22,10 @@ class NimBLEAdvertisedDevice;
 inline bool shb_is_key(const std::string &key) { return key.compare(0, 4, "shb:") == 0; }
 
 struct ShbChannel {
-  std::string comp;          // "switch:0", "light:1"
+  std::string comp;          // "switch:0", "light:1", "rgb:0", "rgbw:0"
   bool on = false, known = false;
   int bri = -1;              // Licht: 0..100
+  float hue = -1, sat = -1;  // RGB/RGBW: Farbe aus "rgb":[r,g,b] (nur zur Anzeige)
   float power = NAN, energy = NAN;   // W, kWh
 };
 // Messwerte (Shelly Plus Uni, Plus Add-on): Spannung, Temperatur, Feuchte, Eingaenge, Impulszaehler

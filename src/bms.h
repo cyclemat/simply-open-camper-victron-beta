@@ -77,6 +77,9 @@
 #ifndef BMS_ECOFLOW_ON
 #define BMS_ECOFLOW_ON 1       // EcoFlow Delta 2/River 2/River 3/Delta 3 (braucht die EcoFlow-Benutzer-ID, ~80 KB Flash)
 #endif
+#ifndef BMS_BRIGHTEMS_ON
+#define BMS_BRIGHTEMS_ON 1     // App "BrightEMS": Fossibot, AFERIY, Sydpower, ABOK (nach ESP-FBot, Apache-2.0)
+#endif
 
 // SuperSense (comworks) Tankmodul "SSBT…" (bis 4 Tanksensoren, auch Sensoren mit eingebautem Bluetooth) – BETA,
 // UNGETESTET: Protokoll aus der Android-App rekonstruiert (docs/protokolle/supersense_ble.md). Ab Werk aus, nur die
@@ -96,7 +99,7 @@
 #endif
 // Simarine STRx (STR1 analog, STR2 NMEA 2000, STR3 RV-C): Tankfuellstand in Werbepaketen ("Broadcast Mode" in der
 // Simarine-App einschalten). Offen lesbar oder AES-CCM mit dem Schluessel aus der App (32 Hex-Zeichen im Feld PIN /
-// Passwort). BETA, ungetestet. Nach der oeffentlichen Spezifikation Simarine/strx-ble-broadcast-protocol.
+// Passwort). STR1 am echten Sensor getestet (2026-11-30), STR2/STR3 ungetestet. Nach der oeffentlichen Spezifikation Simarine/strx-ble-broadcast-protocol.
 #ifndef BMS_SIMARINE_ON
 #define BMS_SIMARINE_ON 1
 #endif
@@ -144,7 +147,8 @@ enum BmsModel : uint8_t {
   BMS_SIMARINE = 29, // Simarine STRx Tanksensor (nur Werbepakete)
   BMS_BTHOME = 30,   // BTHome v2 (nur Werbepakete)
   BMS_HEATER = 31,   // China-Dieselheizung
-  BMS_FRIDGE = 32    // Kompressor-Kuehlbox
+  BMS_FRIDGE = 32,   // Kompressor-Kuehlbox
+  BMS_BRIGHTEMS = 33 // Power Station mit App "BrightEMS" (Fossibot, AFERIY, Sydpower, ABOK)
 };
 
 // Geraeteart (bestimmt die Kachel: Akku/Shunt = Batteriewaechter, sonst Solar, Ladebooster, Wechselrichter)
@@ -205,6 +209,7 @@ struct BmsInfo {
   // Klima-Sensor (BMS_DEV_CLIMATE): temp = Temperatur, volt = Batterie; NAN/-1 = nicht gemeldet
   float hum = NAN, press = NAN, pm25 = NAN;   // % rF, hPa, µg/m³
   int co2 = -1;                               // ppm (Ruuvi Air)
+  float acc[3] = {NAN, NAN, NAN};             // Ruuvi Tag (Format 5): Beschleunigung x/y/z in g, fuer die Wasserwaage
   // Simarine STRx: Inhalt in l (NAN = Kapazitaet unbekannt), Tankart 0 sonstige, 1 Frisch-, 2 Grau-, 3 Schwarzwasser,
   // 4 Kraftstoff (-1 unbekannt), Modus 1..3 verschluesselt / 4 offen (0 unbekannt)
   float tank_l = NAN, tank_cap_l = NAN;
