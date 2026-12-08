@@ -8,7 +8,7 @@
 #include <string>
 #include "../settings.h"
 
-bool ble_proto_on(uint8_t p) {
+bool ble_proto_on(uint16_t p) {
   return p == BLE_P_TRUMA || p == BLE_P_MOPEKA || p == BLE_P_VICTRON || p == BLE_P_BMS || (WITH_TPMS && p == BLE_P_TPMS);
 }
 

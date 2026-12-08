@@ -2,6 +2,7 @@
 //   Pro-Familie (Hersteller-ID 0x0059, 10 Byte): Pro Check, Pro Plus, Pro Check Universal, Pro Check H2O,
 //   Lippert BottleCheck, Pro-200, TD40/TD200 (auch mit Mobilfunk)
 //   Standard-Familie (Hersteller-ID 0x000D, 23 Byte): Mopeka Check Standard, XL, eTrailer
+//   ausserdem Senso4s (Waage), Gasolina und SkyRC PTS01 / Berger Smart Level Gas (Ultraschall, Beta)
 // Die Sensoren senden ihre Messwerte unverschluesselt in den Werbepaketen. Keine Verbindung, kein Schluessel.
 //
 // Das Modul haengt nur an NimBLE-freien Typen: Der Bluetooth-Scan (truma.cpp im Panel, spaeter der Satellit)
@@ -66,7 +67,8 @@ static inline bool mopeka_is_key(const std::string &k) { return k.rfind(MOPEKA_K
 
 // Vom Bluetooth-Scan fuer jedes Paket mit Herstellerdaten aufgerufen.
 // md = komplette Herstellerdaten inkl. der zwei Bytes Hersteller-ID. true = war ein Mopeka-Paket.
-bool mopeka_on_adv(const std::string &mac, const uint8_t *md, size_t len, int rssi);
+// name = Geraetename aus dem Werbepaket (SkyRC PTS01 erkennt man nur daran).
+bool mopeka_on_adv(const std::string &mac, const uint8_t *md, size_t len, int rssi, const std::string &name = std::string());
 
 std::vector<MopekaInfo> mopeka_list();
 bool mopeka_get(const std::string &key, MopekaInfo &out);

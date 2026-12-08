@@ -6,6 +6,7 @@
 #pragma once
 #include "truma_heat.h"
 #include <string>
+#include <vector>
 
 class NimBLEAdvertisedDevice;
 
@@ -23,7 +24,19 @@ void inetx_pair_start();
 bool inetx_pairing();
 bool inetx_paired();
 void inetx_forget();
+void inetx_ac_register();   // Truma Aventa als Klima-Kachel (heat_ext), aus inetx_begin
 void inetx_disconnect();                                     // Protokoll ausgeschaltet: Verbindung trennen, Kopplung bleibt
+
+// Ambiente-Licht der Truma Aventa (AmbientLight.Active / LightStep 0..100 am Klimageraet) als dimmbare Lampe mit dem
+// Schluessel "inetx:light" – haengt am Verteiler in z2m.cpp wie Shelly/WLED (Kachel, Regeln, Home Assistant). BETA.
+struct ControlView;
+bool inetx_light_is_key(const std::string &key);
+bool inetx_light_get(const std::string &key, ControlView &out);   // false = (noch) kein Licht gemeldet
+void inetx_light_all(std::vector<ControlView> &out);
+size_t inetx_light_count();
+void inetx_light_set_on(bool on);
+void inetx_light_set_pct(int pct);
+uint32_t inetx_light_dev_version();   // aendert sich, wenn das Licht auftaucht
 
 // Fuer den Bluetooth-Scan in truma.cpp
 void inetx_ble_setup();                                      // Sicherheit/MTU – bei der BLE-Initialisierung

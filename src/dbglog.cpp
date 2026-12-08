@@ -460,7 +460,19 @@ uint32_t dbglog_lost() { return s_lost; }
 
 size_t dbglog_ring_size() { return s_ring_cfg; }
 
-#if DBGLOG_CYD_SD
+#if DBGLOG_CYD_SD && SAT_BOARD_FN28
+#include <SD_MMC.h>
+// Freenove FNK0104B (ESP32-S3): microSD per SDMMC 4 Bit (CLK 38, CMD 40, D0 39, D1 41, D2 48, D3 47). Erst einbinden,
+// wenn der Debug-Log ihn braucht.
+const char *dbglog_cyd_sd() {
+  static bool ok = false;
+  if (!ok) {
+    SD_MMC.setPins(38, 40, 39, 41, 48, 47);
+    ok = SD_MMC.begin("/sd", false);
+  }
+  return ok ? "/sd/logs" : "";
+}
+#elif DBGLOG_CYD_SD
 #include <SD.h>
 #include <SPI.h>
 // CYD (ESP32-2432S028R): Kartenslot am VSPI. Erst einbinden, wenn der Debug-Log ihn braucht (spart RAM).

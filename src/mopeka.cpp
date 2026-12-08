@@ -6,6 +6,7 @@
 #include <Preferences.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "dbglog.h"
 
 // ---------------------------------------------------------------- Protokoll
 // Pro-Familie: Herstellerdaten = 0x59 0x00 + 10 Byte
@@ -29,6 +30,15 @@ static const uint32_t STALE_MS = 10 * 60 * 1000;   // so lange ohne Paket: "kein
 static const uint16_t MID_SENSO = 0x09CC;
 static const uint16_t MODEL_SENSO = 0x200;   // | 1 = Plus
 static const uint32_t SENSO_STALE_MS = 60 * 60 * 1000;
+// Gasolina GSO-GCio4 (BETA, ungetestet): Herstellerdaten 0x0211, darin "23 45" + 21 Byte + XOR-Pruefsumme ueber
+//   0x23..D21. D1..D2 Laufzeit µs (BE, 0 = kein Echo), D3 Batterie %, D4 Signal (0 = kein Echo, 1..2 normal).
+//   Fuellhoehe cm = Laufzeit * 757 / 20000. Nur Protokollwissen aus der App, eigene Umsetzung.
+static const uint16_t MID_GASOLINA = 0x0211;
+static const uint16_t MODEL_GASOLINA = 0x300;
+// SkyRC PTS01 / Berger Smart Level Gas (BETA, ungetestet): Name "PTS01", 13 Byte hinter der Hersteller-ID:
+//   [0..1] Laufzeit (BE), [2] Temperatur (Bit 7 = minus), [3] Batterie %, [4..9] Lage, [10] Qualitaet.
+//   Fuellhoehe cm = Laufzeit * 0,937 * c / 1e6 * 100, c = Schallgeschwindigkeit im Fluessiggas (100 % Propan).
+static const uint16_t MODEL_PTS01 = 0x400;
 
 static const MopekaTank TANKS[] = {
     {"11 kg (Europa)", 38, 366, 11},
@@ -61,6 +71,8 @@ const char *mopeka_model_text(uint16_t m) {
     case 0x146: return "Check eTrailer";
     case 0x200: return "Senso4s Basic";
     case 0x201: return "Senso4s Plus";
+    case 0x300: return "Gasolina";
+    case 0x400: return "SkyRC PTS01";
     default: return "Mopeka";
   }
 }
@@ -91,7 +103,44 @@ struct Reading {
   int temp = 0;
   float volt = 0;
   bool button = false;
+  int bpct = -1;        // Batterie direkt in % (Gasolina, PTS01)
+  bool no_temp = false, no_q = false;
 };
+
+// Gasolina: Rahmen in den Herstellerdaten suchen, Pruefsumme pruefen (wenn vorhanden)
+static bool parse_gasolina(const uint8_t *p, size_t n, Reading &r) {
+  for (size_t i = 1; i + 22 <= n; i++) {
+    if (p[i] != 0x45 || p[i - 1] != 0x23) continue;
+    if (i + 22 < n) {
+      uint8_t cs = 0;
+      for (size_t k = i - 1; k < i + 22; k++) cs ^= p[k];
+      if (cs != p[i + 22]) return false;
+    }
+    uint16_t us = (p[i + 1] << 8) | p[i + 2];
+    r.bpct = p[i + 3] > 100 ? 100 : p[i + 3];
+    uint8_t sig = p[i + 4];
+    r.mm = us * 757.0f / 2000.0f;
+    r.ok = us != 0 && sig != 0;
+    r.quality = !r.ok ? 0 : sig >= 2 ? 3 : 2;
+    r.no_temp = true;
+    return true;
+  }
+  return false;
+}
+
+static void parse_pts01(const uint8_t *p, Reading &r) {
+  uint16_t echo = (p[0] << 8) | p[1];
+  float T = (p[2] & 0x7F) * ((p[2] & 0x80) ? -1.0f : 1.0f);
+  r.temp = (int)T;
+  r.bpct = p[3] > 100 ? 100 : p[3];
+  const float prop = 100.0f;   // Propan-Anteil in %
+  float c = prop > 50 ? 4e-5f * T * T * T - 0.0224f * T * T - 6.1989f * T + 1028.9f - prop / 100.0f * 123.85f
+                      : 3e-5f * T * T * T - 0.0131f * T * T - 5.9648f * T + 1050.0f - prop / 100.0f * 313.89f;
+  r.mm = echo * 0.937f * c / 1000.0f;
+  r.ok = echo != 0;
+  r.quality = r.ok ? 2 : 0;   // eigene Skala unbekannt – nur fuers Glaetten
+  r.no_q = true;
+}
 
 static bool parse_pro(const uint8_t *p, MopekaMedium med, Reading &r) {
   r.volt = (p[1] & 0x7F) / 32.0f;
@@ -156,6 +205,8 @@ struct Sensor {
   // Senso4s: Fuellstand und Batterie direkt in %, Fehler-/Warncode (0 = keiner)
   int s4_pct = -1, s4_batt = -1;
   uint8_t s4_code = 0;
+  int dbatt = -1;            // Batterie direkt in % (Gasolina, PTS01), sonst aus der Spannung
+  bool no_temp = false, no_q = false;
 };
 }  // namespace
 
@@ -166,6 +217,13 @@ static std::atomic<uint32_t> s_ver{1};
 static volatile uint32_t s_disc_until = 0;
 static volatile bool s_disc = false;
 static Preferences s_prefs;
+static std::atomic<int> s_pts_n{0};   // eingerichtete PTS01 (erkennt man ohne Namen nur an der Adresse)
+
+static void count_pts() {
+  int n = 0;
+  for (auto &x : s_sens) n += x.model == MODEL_PTS01;
+  s_pts_n = n;
+}
 
 namespace {   // dateilokal: gleichnamige Typen anderer Dateien duerfen sich nicht vermischen
 struct Lock {
@@ -204,6 +262,7 @@ struct __attribute__((packed)) StoredTank {
 
 static void save_config() {
   Lock l;
+  count_pts();
   s_prefs.begin("mopeka", false);
   s_prefs.putUChar("n", s_sens.size());
   for (size_t i = 0; i < s_sens.size() && i < MOPEKA_MAX_SENSORS; i++) {
@@ -239,6 +298,7 @@ static void load_config() {
     if (!s.mac.empty()) s_sens.push_back(s);
   }
   s_prefs.end();
+  count_pts();
 }
 
 // ---------------------------------------------------------------- Empfang
@@ -321,11 +381,48 @@ static bool senso_adv(const std::string &mac, const uint8_t *p, int rssi) {
   return true;
 }
 
-bool mopeka_on_adv(const std::string &mac_in, const uint8_t *md, size_t len, int rssi) {
+static bool apply_reading(const std::string &mac, uint16_t model, const Reading &r, int rssi);
+
+// Debug-Log (nur wenn eingeschaltet): Rohdaten von Gasolina/PTS01 – Protokoll nur aus der App, noch ungeprueft.
+// Hoechstens alle 30 s je Bauart.
+static void raw_log(uint16_t model, const std::string &mac, const uint8_t *md, size_t len, const Reading &r) {
+  if (!dbglog_on()) return;
+  static uint32_t last[2] = {0, 0};
+  uint32_t &t = last[model == MODEL_PTS01 ? 1 : 0];
+  if (t && millis() - t < 30000) return;
+  t = millis();
+  char hx[3 * 32 + 1];
+  size_t k = 0;
+  for (size_t i = 0; i < len && i < 32; i++) k += snprintf(hx + k, sizeof(hx) - k, "%02X ", md[i]);
+  log_w("Gas %s [%s] %u Byte: %s-> %d mm, Batterie %d %%, Temp %d, ok %d", mopeka_model_text(model), mac.c_str(),
+        (unsigned)len, hx, (int)r.mm, r.bpct, r.no_temp ? -99 : r.temp, r.ok ? 1 : 0);
+}
+
+bool mopeka_on_adv(const std::string &mac_in, const uint8_t *md, size_t len, int rssi, const std::string &name) {
   if (len < 2) return false;
   uint16_t mid = md[0] | (md[1] << 8);
   const uint8_t *p = md + 2;
   size_t n = len - 2;
+  if (mid == MID_GASOLINA) {
+    Reading r;
+    if (!parse_gasolina(p, n, r)) return false;
+    raw_log(MODEL_GASOLINA, mac_in, md, len, r);
+    if (!s_mtx) return true;
+    return apply_reading(lower(mac_in), MODEL_GASOLINA, r, rssi);
+  }
+  bool pts = n >= 13 && name.rfind("PTS01", 0) == 0;
+  if (!pts && n >= 13 && s_mtx && s_pts_n > 0) {   // passiver Scan: Name fehlt evtl. (steht in der Scan-Antwort)
+    std::string m = lower(mac_in);
+    Lock l;
+    for (auto &x : s_sens) pts |= x.model == MODEL_PTS01 && x.mac == m;
+  }
+  if (pts) {
+    Reading r;
+    parse_pts01(p, r);
+    raw_log(MODEL_PTS01, mac_in, md, len, r);
+    if (!s_mtx) return true;
+    return apply_reading(lower(mac_in), MODEL_PTS01, r, rssi);
+  }
   if ((mid == MID_PRO || mid == MID_SENSO) && n == 12) {   // Senso4s (gleiche Nordic-ID wie Mopeka Pro)
     std::string mac = lower(mac_in);
     if (!senso_check(mac, p)) return false;
@@ -350,7 +447,10 @@ bool mopeka_on_adv(const std::string &mac_in, const uint8_t *md, size_t len, int
   Reading r;
   if (pro) parse_pro(p, medium_of(model), r);
   else parse_std(p, r);
+  return apply_reading(mac, model, r, rssi);
+}
 
+static bool apply_reading(const std::string &mac, uint16_t model, const Reading &r, int rssi) {
   Lock l;
   note_found(mac, model, rssi, r.button);
   for (auto &s : s_sens) {
@@ -363,8 +463,11 @@ bool mopeka_on_adv(const std::string &mac_in, const uint8_t *md, size_t len, int
       s_ver++;
     }
     s.volt = r.volt;
-    s.temp = r.temp;
-    s.quality = r.quality;
+    s.temp = r.no_temp ? MOPEKA_NO_VALUE : r.temp;
+    s.quality = r.no_q ? MOPEKA_NO_VALUE : r.quality;
+    s.dbatt = r.bpct;
+    s.no_temp = r.no_temp;
+    s.no_q = r.no_q;
     if (r.ok) {
       // Glaetten: Schwappen und schlechte Echos sollen den Wert nicht springen lassen.
       // Nach laengerer Pause oder beim ersten Wert direkt uebernehmen.
@@ -379,7 +482,7 @@ bool mopeka_on_adv(const std::string &mac_in, const uint8_t *md, size_t len, int
       s_ver++;
     }
     // Neue Version nur, wenn sich etwas Sichtbares aendert (Pakete kommen jede Sekunde)
-    int pct = s.has ? pct_of(s) : -1, bat = batt_pct(s.volt);
+    int pct = s.has ? pct_of(s) : -1, bat = s.dbatt >= 0 ? s.dbatt : batt_pct(s.volt);
     if (pct != s.shown_pct || bat != s.shown_batt || s.temp != s.shown_temp || s.quality != s.shown_q) {
       s.shown_pct = pct;
       s.shown_batt = bat;
@@ -423,8 +526,8 @@ static MopekaInfo info_of(const Sensor &s) {
   m.percent = s.has ? pct_of(s) : 0;
   m.level_mm = (int)lroundf(s.mm);
   m.amount = s.capacity * m.percent / 100.0f;
-  m.battery = batt_pct(s.volt);
-  m.battery_v = s.volt;
+  m.battery = s.dbatt >= 0 ? s.dbatt : batt_pct(s.volt);
+  m.battery_v = s.dbatt >= 0 ? 0 : s.volt;
   m.temperature = s.temp;
   m.quality = s.quality;
   m.rssi = s.rssi;

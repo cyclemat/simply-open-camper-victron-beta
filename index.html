@@ -39,7 +39,9 @@ footer a{color:#9fd0ff}
 /* Sprache: Texte mit data-l="de" bzw. data-l="en" */
 html[lang="de"] [data-l="en"],html[lang="en"] [data-l="de"]{display:none}
 /* Geraet: Texte mit data-d="cyd" bzw. data-d="ws" */
-html[data-dev="cyd"] [data-d="ws"],html[data-dev="ws"] [data-d="cyd"]{display:none}
+html[data-dev="cyd"] [data-d="ws"],html[data-dev="cydst"] [data-d="ws"],html[data-dev="ws"] [data-d="cyd"]{display:none}
+html:not([data-dev="cydst"]) [data-d="st"]{display:none}
+.st{color:var(--muted);font-size:.92rem;text-align:center;margin:-4px 0 10px}
 .seg button:disabled{opacity:.4;cursor:not-allowed}
 </style>
 </head>
@@ -50,7 +52,11 @@ html[data-dev="cyd"] [data-d="ws"],html[data-dev="ws"] [data-d="cyd"]{display:no
 
 <div class="card">
 <div class="lang"><span class="lbl"><span data-l="de">Gerät</span><span data-l="en">Device</span></span>
-<div class="seg" role="group" aria-label="Gerät / Device"><button type="button" data-dev="cyd" aria-pressed="true">CYD 2,8"</button><button type="button" data-dev="ws" aria-pressed="false">Waveshare 7"</button></div></div>
+<div class="seg" role="group" aria-label="Gerät / Device"><button type="button" data-dev="cyd" aria-pressed="true">CYD 2,8"</button><button type="button" data-dev="cydst" aria-pressed="false">CYD ST7789</button><button type="button" data-dev="ws" aria-pressed="false">Waveshare 7"</button></div></div>
+<p class="st" data-d="st"><span data-l="de">Alternativ-Firmware für CYDs mit <b>ST7789</b>- statt ILI9341-Display – nur nehmen, wenn das Bild mit der
+normalen Firmware nicht stimmt (blass, falsche Farben, auf dem Kopf). Update-Datei: <a href="release/ota/victron-display-cyd-st7789.bin">ota/victron-display-cyd-st7789.bin</a> (Beta)</span><span data-l="en">Alternative
+firmware for CYDs with an <b>ST7789</b> display instead of the ILI9341 – only if the picture is wrong with the normal firmware (pale,
+wrong colours, upside down). Update file: <a href="release/ota/victron-display-cyd-en-st7789.bin">ota/victron-display-cyd-en-st7789.bin</a> (beta)</span></p>
 <div class="lang"><span class="lbl"><span data-l="de">Sprache der Firmware</span><span data-l="en">Firmware language</span></span>
 <div class="seg" role="group" aria-label="Sprache / Language"><button type="button" data-set="de" aria-pressed="true">Deutsch</button><button type="button" data-set="en" aria-pressed="false">English</button></div></div>
 <h2><span data-l="de">So geht's</span><span data-l="en">How it works</span></h2>
@@ -102,7 +108,7 @@ its own web interface (<b>Firmware → Start update mode</b>, file
 </main>
 <script>
 // Manifest je Geraet und Sprache (Waveshare 7": vorerst nur Deutsch)
-const MAN = {cyd: {de: 'manifest.json', en: 'manifest-en.json'}, ws: {de: 'manifest-ws7.json'}};
+const MAN = {cyd: {de: 'manifest.json', en: 'manifest-en.json'}, cydst: {de: 'manifest-st7789.json', en: 'manifest-en-st7789.json'}, ws: {de: 'manifest-ws7.json'}};
 let dev = 'cyd', lang = 'de';
 function apply() {
   const ok = MAN[dev][lang] || MAN[dev].de;
@@ -122,7 +128,7 @@ function apply() {
 function setLang(l) { lang = l; apply(); }
 document.querySelectorAll('[data-set]').forEach(b => b.addEventListener('click', () => setLang(b.dataset.set)));
 document.querySelectorAll('button[data-dev]').forEach(b => b.addEventListener('click', () => { dev = b.dataset.dev; apply(); }));
-try { const d = localStorage.getItem('soc_flash_dev'); if (d === 'ws' || d === 'cyd') dev = d; } catch (e) {}
+try { const d = localStorage.getItem('soc_flash_dev'); if (d === 'ws' || d === 'cyd' || d === 'cydst') dev = d; } catch (e) {}
 let start = 'de';
 try { start = localStorage.getItem('soc_flash_lang') || ''; } catch (e) { start = ''; }
 if (start !== 'de' && start !== 'en') start = (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en';

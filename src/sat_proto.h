@@ -7,7 +7,10 @@
 //   <base>/<id>/truma/<mac>         Werte eines LevelControl  (Felder wie TrumaInfo)
 //   <base>/<id>/mopeka/<mac>        Werte eines Mopeka-Sensors (Felder wie MopekaInfo)
 //   <base>/<id>/victron/<mac>       Werte eines Victron-Geraets (Felder wie VictronInfo)
+//   <base>/<id>/bms/<mac>           Akku, Power Station, Laderegler, Dieselheizung, Kuehlbox, Klima-/Tanksensor (BmsInfo)
+//   <base>/<id>/heat/<art>          Heizung (TrumaHeatInfo), <art> = cpplus | inetx | inetbox | alde
 //   <base>/<id>/cmd                 Befehle an den Satelliten, z. B. {"measure":"<mac>"} (leer = alle)
+// Geraete-Befehle (alle Wege gleich, siehe "Geraete-Befehle" unten): {"dev":"bms"|"heat","id":..,"op":..,...}
 // Eigene Sensoren und Schalter direkt am Satelliten (siehe SatPoint unten):
 //   <base>/<id>/sensor/<punkt>      {"name","kind","value","unit","class","ok",...}  z. B. punkt = "tank1", "temp2"
 //   <base>/<id>/switch/<punkt>      {"name","kind","on",...}   schalten mit .../switch/<punkt>/set "ON"/"OFF"/"TOGGLE"
@@ -16,7 +19,8 @@
 //
 // Drei Wege zum Panel (am Satelliten einzeln waehlbar):
 //   MQTT       die Topics oben
-//   UDP        je Geraet ein Paket {"sat":<id>,"name":<Satellit>,"type":"truma|mopeka|victron","mac":..,"d":{..}}
+//   UDP        je Geraet ein Paket {"sat":<id>,"name":<Satellit>,"type":"truma|mopeka|victron|bms|heat|sensor|switch",
+//              "mac":..,"d":{..}}
 //              bzw. {"sat":..,"type":"info",...} an Port SAT_UDP_PORT (Broadcast oder feste Panel-IP)
 //   Bluetooth  Werbepakete mit Herstellerdaten (Kennung 0xFFFF, "P"), je Paket ein Geraet in Kurzform, verschluesselt,
 //              der Satellit wechselt jede Sekunde zum naechsten Geraet. Ohne Namen und Statustexte.
@@ -27,6 +31,8 @@
 #include "truma.h"
 #include "mopeka.h"
 #include "victron.h"
+#include "bms.h"
+#include "truma_heat.h"
 
 #define SAT_BASE "panelsat"
 #define SAT_UDP_PORT 47811
@@ -35,6 +41,8 @@ enum SatType : uint8_t {
   SAT_T_TRUMA = 1, SAT_T_MOPEKA = 2, SAT_T_VICTRON = 3,
   SAT_T_SENSOR = 4,   // eigener Sensor am Satelliten (Tank, Temperatur, Analog, Neigung, Eingang)
   SAT_T_SWITCH = 5,   // Schalter/Relais am Satelliten
+  SAT_T_BMS = 6,      // Geraet aus dem Akku-Modul (bms.cpp): Akku, Power Station, Renogy, Heizung, Kuehlbox, Sensor
+  SAT_T_HEAT = 7,     // Heizung am Satelliten (Truma CP Plus/Combi per LIN, iNet X, iNet Box, Alde)
 };
 
 // ---------------------------------------------------------------- Bluetooth
@@ -107,6 +115,7 @@ struct SatPoint {
   int32_t age_s = -1;
   std::string status;
   // nur im Panel
+  bool confirm_off = false;   // Schalter: Ausschalten nur nach Rueckfrage (z. B. 12-V-Hauptschalter E-Block)
   std::string key, sat;
 };
 
@@ -167,8 +176,25 @@ bool sat_cmd_open_light(const uint8_t *in, size_t len, const uint8_t key[16], co
 //             {"sat":<id>,"name":..,"type":..,"mac":..,"d":{..}} ...    wie die UDP-Pakete, je Geraet/Punkt eine Zeile
 //             {"sat":<id>,"end":1}                                      Ende der Antwort auf "poll"/"cmd"
 // Zeilen mit "sat" stammen von Satelliten, Zeilen ohne vom Panel – so stoert auch ein Echo des Wandlers nicht.
+// Firmware-Update ueber das Kabel (Beta) – nur der Satellit mit der Kennung "to" reagiert:
+//   Panel:    {"to":<id>,"fw":{"op":"begin","size":<Byte>,"md5":<32 Hex>}}
+//             {"to":<id>,"fw":{"op":"data","off":<Byte>,"d":<Base64, max. 768 Byte>}}   je Block, wartet auf Quittung
+//             {"to":<id>,"fw":{"op":"end"}}  |  {"to":<id>,"fw":{"op":"abort"}}
+//   Satellit: {"sat":<id>,"fw":{"ok":bool,"off":<geschrieben>[,"err":<Text>]}}
+//             "off" ungleich dem Erwarteten (Quittung verloren) -> ok mit dem eigenen Stand, das Panel macht dort weiter.
+//             Erster Block: Abbild fuer den eigenen Chip? "end": MD5 und Abbild pruefen, dann Neustart in die neue Firmware.
+//   "begin" traegt "tag" (Firmware-Kennung aus dem Abbild, SOC_FW_TAG): passt sie nicht zum Satelliten -> Abbruch.
+//   Laeuft der Satellit mit Kabel-Updater (partitions_cab.csv), antwortet er auf "begin" mit {"ok":true,"reboot":1}
+//   und startet in den Updater (src/updcable/); das Panel wiederholt "begin", bis der Updater antwortet.
+// Baudrate: {"baud":<neu>} (ohne "to") – alle wechseln sofort. Satelliten, die 20 s lang keine gueltige Zeile hoeren,
+//   suchen die Rate selbst (SAT_RS485_BAUDS der Reihe nach). Das Panel testet hoehere Raten und faellt bei Fehlern zurueck.
 #define SAT_RS485_BAUD 115200
-#define SAT_RS485_LINE_MAX 700
+#define SAT_RS485_BAUDS {921600, 460800, 230400, 115200}   // Suchreihenfolge der Satelliten (115200 = Rueckfall)
+#define SAT_RS485_HUNT_MS 20000   // so lange keine gueltige Zeile: Satellit sucht die Baudrate
+// Firmware-Kennung: steht als Text im Abbild ("SOC-FW-TAG:" + Art + ":" + Chip, z. B. "SOC-FW-TAG:sat:esp32c3").
+// Das Panel liest sie aus der Datei, Satellit bzw. Updater vergleichen mit der eigenen.
+#define SOC_FW_TAG_PREFIX "SOC-FW-TAG:"
+#define SAT_RS485_LINE_MAX 1200   // seit 0.2.27 (Akkus mit Zellen, Heizungen); vorher 700
 #define SAT_RS485_WHO_QUIET_MS 30000   // so lange nicht aufgerufen: der Satellit antwortet auf "who"
 #define SAT_RS485_WHO_SLOT_MS 80       // Zufallswartezeit vor der Antwort auf "who"
 uint16_t sat_crc16_modbus(const uint8_t *d, size_t n);
@@ -178,8 +204,32 @@ bool sat_line_open(char *line, size_t &len);          // prueft "*XXXX", schneid
 void sat_to_json(JsonObject o, const TrumaInfo &t);
 void sat_to_json(JsonObject o, const MopekaInfo &m);
 void sat_to_json(JsonObject o, const VictronInfo &v);
+void sat_to_json(JsonObject o, const BmsInfo &b);         // nur gesetzte Werte (kurz genug fuer eine RS485-Zeile)
+void sat_to_json(JsonObject o, const TrumaHeatInfo &h);   // mit den Namen der Heizstufen ("modes")
 
 // mac und key setzt der Aufrufer
 void sat_from_json(JsonObjectConst o, TrumaInfo &t);
 void sat_from_json(JsonObjectConst o, MopekaInfo &m);
 void sat_from_json(JsonObjectConst o, VictronInfo &v);
+void sat_from_json(JsonObjectConst o, BmsInfo &b);
+void sat_from_json(JsonObjectConst o, TrumaHeatInfo &h);   // mode_names zeigen auf dauerhaft gemerkte Texte
+
+// ---------------------------------------------------------------- Geraete-Befehle (Panel -> Satellit)
+// Damit am Satelliten alles so bedienbar bleibt wie am Panel, gibt es EINEN Befehl fuer alle Geraete-Module:
+//   {"dev":"bms","id":<mac>,"op":"out","ac":true|false,"on":true|false}      Power Station: AC-/DC-Ausgang
+//   {"dev":"bms","id":<mac>,"op":"heater","w":<what>,"v":<wert>}             Dieselheizung (bms_heater_cmd)
+//   {"dev":"bms","id":<mac>,"op":"fridge","w":<what>,"v":<wert>}             Kuehlbox (bms_fridge_cmd)
+//   {"dev":"heat","id":<art>,"op":"heat","on":true,"t":21.5,"m":<modus>}     Heizung ein/aus, Soll, Modus
+//   {"dev":"heat","id":<art>,"op":"water","v":<TrumaWater>}                  Boiler
+//   {"dev":"heat","id":<art>,"op":"vent","v":<stufe>}                        Lueften (0 = aus)
+//   {"dev":"heat","id":<art>,"op":"energy","e":<TrumaEnergy>,"p":<watt>}     Energieart / Elektrostufe
+// Wege: MQTT <base>/<id>/cmd, RS485 {"to":..,"cmd":{..}} (mit Quittung), UDP verschluesselt (sat_cmd_seal_json, mit der
+// Befehls-Nonce des Satelliten aus "info" bzw. den Schaltern – ein mitgeschnittenes Paket wirkt nicht noch einmal).
+// Neue Geraete-Module bekommen nur ein neues "dev" bzw. "op" – Paketformat und Wege bleiben gleich.
+// UDP-Paket: [0..1] 0xFF 0xFF [2] 'C' [3] Version [4..5] Zaehler | verschluesselt: [6] 3 [7..10] Nonce [11..] JSON
+//            letzte 2 Byte CRC-16 ueber [6..]. Laenge nie 16 oder 20 (die festen Schaltbefehle).
+#define SAT_CMD_JSON_MAX 240
+size_t sat_cmd_seal_json(uint8_t *out, size_t cap, const uint8_t key[16], const std::string &target_ble_mac, uint16_t counter,
+                         const std::string &json, uint32_t nonce);
+bool sat_cmd_open_json(const uint8_t *in, size_t len, const uint8_t key[16], const std::string &own_ble_mac, std::string &json,
+                       uint32_t &nonce);

@@ -28,6 +28,7 @@ bool user_icons_valid_name(const char *name);
 bool user_icons_store(const char *name, const uint8_t *png, size_t len, std::string &err);   // in den Flash
 bool user_icons_remove(const char *name);     // nur Flash-Symbole
 bool user_icons_path(const char *name, std::string &path);   // Datei zum Ausliefern (/api/icon)
+uint32_t user_icons_version();                // steigt bei jedem Neueinlesen (Live-Ansicht laedt die Bilder dann neu)
 #endif
 
 // Zeichen fuer eine Symbol-ID: eingebaute ("bulb" …) oder eigene ("my:<name>"), Rueckfall Gluehbirne

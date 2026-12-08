@@ -1104,8 +1104,10 @@ void hymer_forget() {
     for (size_t i = 0; i < N_DEFS; i++) s_has[i] = false;
   }
   if (s_client && s_client->isConnected()) s_client->disconnect();
-  // Nur die Kopplung mit der SCU loeschen (das iNet X ist ebenfalls gekoppelt)
-  for (int i = NimBLEDevice::getNumBonds() - 1; i >= 0; i--) {
+  // Nur die Kopplung mit der SCU loeschen (das iNet X ist ebenfalls gekoppelt). Nur wenn Bluetooth laeuft – sonst ist
+  // NimBLE nicht gestartet (z. B. "Bluetooth am Panel aus"), die Kopplung bleibt dann bis zum naechsten Mal liegen.
+  extern bool truma_ble_ready();
+  for (int i = truma_ble_ready() ? NimBLEDevice::getNumBonds() - 1 : -1; i >= 0; i--) {
     NimBLEAddress a = NimBLEDevice::getBondedAddress(i);
     std::string s = a.toString();
     if ((!id.empty() && s == id) || (!adv.empty() && s == adv)) NimBLEDevice::deleteBond(a);

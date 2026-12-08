@@ -465,6 +465,7 @@ void h_state() {
     // Power Station: Ausgaenge (-1 = unbekannt)
     if (b.can_ac) o["ac"] = b.ac_on;
     if (b.can_dc) o["dc"] = b.dc_on;
+    if (b.can_usb) o["usb"] = b.usb_on;
     // Dieselheizung / Kuehlbox: Zustand und Sollwerte fuer die Knoepfe
     if (b.dev == BMS_DEV_HEATER) {
       o["hon"] = b.ht_on;
@@ -659,7 +660,8 @@ void h_bms() {
   if (!d["fridge"].isNull() && !bms_fridge_cmd(d["fridge"]["mac"] | "", d["fridge"]["what"] | -1, d["fridge"]["value"] | 0))
     return send_err("Das ging nicht");
   // Power Station: {"output":{mac,ac:true|false,on:true|false}}
-  if (!d["output"].isNull() && !bms_set_output(d["output"]["mac"] | "", d["output"]["ac"] | true, d["output"]["on"] | false))
+  if (!d["output"].isNull() && !((d["output"]["usb"] | false) ? bms_set_usb(d["output"]["mac"] | "", d["output"]["on"] | false)
+                                      : bms_set_output(d["output"]["mac"] | "", d["output"]["ac"] | true, d["output"]["on"] | false)))
     return send_err("Dieses Gerät lässt sich nicht schalten");
   // EcoFlow: {"ef_uid":"…"} von Hand oder {"ef_login":{email,password}} (holt die Benutzer-ID, Passwort wird nicht gespeichert)
   if (d["ef_uid"].is<const char *>()) bms_ef_set_uid(d["ef_uid"].as<const char *>());

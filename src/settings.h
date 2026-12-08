@@ -18,7 +18,8 @@ enum SaverMode : uint8_t {
 };
 
 // Bluetooth-Protokolle, die das Panel auswertet (in den Einstellungen waehlbar)
-enum BleProto : uint8_t {
+// 16 Bit: das untere Byte liegt im NVS unter "ble", das obere unter "ble2" (alte Einstellungen bleiben gueltig)
+enum BleProto : uint16_t {
   BLE_P_TRUMA = 0x01,    // Truma LevelControl (Gasflaschen)
   BLE_P_MOPEKA = 0x02,   // Mopeka-Tanksensoren
   BLE_P_VICTRON = 0x04,  // Victron Instant Readout
@@ -27,11 +28,20 @@ enum BleProto : uint8_t {
   BLE_P_HYMER = 0x20,    // Hymer Connect (SCU im Fahrzeug, gekoppelt)
   BLE_P_BMS = 0x40,      // Akkus mit BMS per Bluetooth (Super B …), nur mit WITH_BMS
   BLE_P_TPMS = 0x80,     // Reifendruck (SuperSense TPMS), nur mit WITH_TPMS
+  BLE_P_INETBOX = 0x100, // Truma iNet Box (klassisch, Heizung), nur mit WITH_TRUMA_INETBOX
 };
 #define BLE_P_DEFAULT (BLE_P_TRUMA | BLE_P_MOPEKA | BLE_P_VICTRON)
 
 struct Settings {
-  uint8_t ble_protos = BLE_P_DEFAULT;
+  uint16_t ble_protos = BLE_P_DEFAULT;
+  // Bluetooth am Panel ganz aus (z. B. weil ein externes Bluetooth-Modul/Satellit am Kabel die Geraete liest): das
+  // Panel startet Bluetooth nie – beim P4 bleibt dann auch der Bluetooth-Teil des Funkchips (C6) aus, er hat die
+  // Funkzeit ganz fuer das WLAN. Wirkt erst nach einem Neustart (Bluetooth laesst sich im Betrieb nicht sauber abbauen).
+  bool bt_off = false;
+  // Externes Bluetooth-Modul (btmod.h): eigene Firmware auf einem kleinen ESP32 direkt an zwei GPIOs des Panels (RX/TX,
+  // frei waehlbar – jedes Panel hat andere Pins frei). An = Bluetooth am Panel aus (nach Neustart), das Modul uebernimmt.
+  bool btm_on = false;
+  int8_t btm_rx = -1, btm_tx = -1;   // Panel-Pins: RX an TX des Moduls, TX an RX des Moduls
   uint8_t net_mode = NET_STA;
   uint8_t web_mode = 0;        // Webinterface: 0 immer an, 1 nur bei Bedarf (Knopf am Panel, aus nach 15 min ohne Zugriff)
   String ap_ssid, ap_pass;     // Panel-WLAN (Router/Kombi)
@@ -69,5 +79,7 @@ bool settings_mqtt_configured();            // Host gesetzt oder automatische Su
 bool settings_mqtt_auto_active();           // automatische Broker-Suche im Panel-WLAN
 Settings settings_copy();                    // thread-sicher (fuer den Web-Task)
 void settings_apply(const Settings &s);      // uebernimmt + speichert (nur aus dem Haupt-Task)
-bool ble_proto_on(uint8_t p);                // thread-sicher, z. B. aus dem Bluetooth-Scan
-void ble_proto_set(uint8_t p, bool on);      // speichert sofort
+bool ble_proto_on(uint16_t p);               // thread-sicher, z. B. aus dem Bluetooth-Scan
+bool bt_panel_off();                         // Bluetooth am Panel aus – Stand beim Start, thread-sicher
+bool btm_boot();                             // externes BT-Modul eingeschaltet – Stand beim Start (btmod.h)
+void ble_proto_set(uint16_t p, bool on);     // speichert sofort

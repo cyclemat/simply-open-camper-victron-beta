@@ -1,0 +1,16 @@
+{
+  "name": "Simple Open Camper – Victron Edition (CYD 2.8\" with ST7789, English)",
+  "version": "0.2.33",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        {
+          "path": "release/victron-display-cyd-en-st7789.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

@@ -3,6 +3,14 @@
 // Das Panel lauscht nur mit – keine Verbindung, stoert weder VictronConnect noch einen GX.
 // Den Schluessel pro Geraet zeigt VictronConnect: Einstellungen -> Produktinfo -> Instant Readout -> Details.
 #pragma once
+// Name eines Tank-Kanals (deutsch, fuer tr()): names 0 = SuperSense "Tank 1…4", 1 = Thetford iNDUS (Schwarz-, Grau-,
+// Frischwasser); kurz = fuer Kachel-Unterzeilen
+inline const char *vic_tank_name(unsigned names, int k, bool kurz = false) {
+  static const char *IN[3] = {"Schwarzwasser", "Grauwasser", "Frischwasser"}, *INK[3] = {"Schwarz", "Grau", "Frisch"};
+  static const char *T[4] = {"Tank 1", "Tank 2", "Tank 3", "Tank 4"}, *TK[4] = {"T1", "T2", "T3", "T4"};
+  if (names == 1 && k >= 0 && k < 3) return kurz ? INK[k] : IN[k];
+  return kurz ? TK[k & 3] : T[k & 3];
+}
 #include <math.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -71,8 +79,8 @@ struct VictronInfo {
   bool bms = false;         // Akku mit eigenem BMS (bms.cpp), Schluessel "bms:<mac>"
   // Power Station (VIC_PSTATION): Leistungen in W, Ausgaenge -1 unbekannt / 0 aus / 1 an
   float ps_in_w = NAN, ps_out_w = NAN, ps_ac_in_w = NAN, ps_dc_in_w = NAN, ps_ac_out_w = NAN, ps_dc_out_w = NAN;
-  int8_t ac_on = -1, dc_on = -1;
-  bool can_ac = false, can_dc = false;
+  int8_t ac_on = -1, dc_on = -1, usb_on = -1;
+  bool can_ac = false, can_dc = false, can_usb = false;
   // Smart BatteryProtect: Ausgang 1 an / 0 aus / -1 unbekannt (Eingang = in_v, Ausgang = bat_v)
   int8_t output = -1;
   // Smart Lithium: Zellspannungen (NAN = keine), Balancer 0 unbekannt / 1 ausgeglichen / 2 gleicht aus / 3 Ungleichgewicht
@@ -81,6 +89,7 @@ struct VictronInfo {
   // Tankmodul (VIC_TANK): Fuellstand % und Temperatur je Kanal, -1/NAN = kein Sensor
   int tank_pct[4] = {-1, -1, -1, -1};
   float tank_temp[4] = {NAN, NAN, NAN, NAN};
+  uint8_t tank_names = 0;   // 0 = "Tank 1…4", 1 = Thetford iNDUS (vic_tank_name)
   // Klima-Sensor (VIC_CLIMATE): aux = Temperatur, bat_v = Batterie des Sensors; NAN/-1 = nicht gemeldet
   float hum = NAN, press = NAN, pm25 = NAN;
   std::string note;   // Klima-Sensor: Zustaende (BTHome: "Tür offen", "Bewegung" …)

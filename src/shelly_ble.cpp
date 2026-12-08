@@ -9,6 +9,7 @@
 #include <Preferences.h>
 #include <math.h>
 #include <algorithm>
+#include <atomic>
 #if __has_include("app_config.h")   // Victron Edition hat keine app_config.h
 #include "app_config.h"
 #endif
@@ -130,6 +131,11 @@ bool rpc(NimBLEClient *c, const std::string &method, const std::string &params, 
     err = tr("RPC-Kanäle fehlen");
     return false;
   }
+  // Antwortlaenge: viele Firmwares melden sie per Benachrichtigung auf rx_ctl, andere nur zum Lesen -> beides
+  static std::atomic<uint32_t> s_rx_len{0};
+  bool notif = rx->canNotify() && rx->subscribe(true, [](NimBLERemoteCharacteristic *, uint8_t *p, size_t n, bool) {
+    if (n >= 4) s_rx_len = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+  });
   std::string auth;
   for (int attempt = 0; attempt < 2; attempt++) {
     std::string frame = "{\"id\":" + std::to_string(s_rpc_id++) + ",\"src\":\"soc-panel\",\"method\":\"" + method + "\"";
@@ -138,29 +144,41 @@ bool rpc(NimBLEClient *c, const std::string &method, const std::string &params, 
     frame += "}";
     uint8_t len[4] = {(uint8_t)(frame.size() >> 24), (uint8_t)(frame.size() >> 16), (uint8_t)(frame.size() >> 8),
                       (uint8_t)frame.size()};
-    // Mit Bestaetigung schreiben (wie die Shelly-App); lehnt das Geraet ab, ohne Bestaetigung probieren
+    // Mit Bestaetigung schreiben (wie die Shelly-App), nur wenn der Kanal das nicht kann ohne. Kein zweiter Versuch:
+    // kam der erste doch an, waere die Anfrage danach doppelt und kaputt.
     auto put = [&](NimBLERemoteCharacteristic *ch, const uint8_t *p, size_t n) {
-      if (ch->writeValue(p, n, true)) return true;
+      bool resp = ch->canWrite() || !ch->canWriteNoResponse();
+      if (ch->writeValue(p, n, resp)) return true;
       int e = c->getLastError();
-      if (ch->writeValue(p, n, false)) return true;
       err = std::string(tr("Senden fehlgeschlagen")) + " (" + std::to_string(e) + ")";
-      log_w("Shelly-BT: Schreiben abgelehnt, NimBLE-Fehler %d", e);
+      log_w("Shelly-BT: Schreiben abgelehnt (%s), NimBLE-Fehler %d", resp ? "mit Bestaetigung" : "ohne", e);
       return false;
     };
+    s_rx_len = 0;
     if (!put(tx, len, 4)) return false;
     size_t chunk = c->getMTU() > 23 ? c->getMTU() - 3 : 20;
     for (size_t o = 0; o < frame.size(); o += chunk)
       if (!put(data, (const uint8_t *)frame.data() + o, std::min(chunk, frame.size() - o))) return false;
-    // Antwortlaenge abwarten (bis 6 s)
+    // Antwortlaenge abwarten (bis 8 s): Benachrichtigung oder Lesen
     uint32_t want = 0, t0 = millis();
-    while (!want && millis() - t0 < 6000) {
-      std::string v = rx->readValue();
-      if (v.size() >= 4)
-        want = (uint32_t)(uint8_t)v[0] << 24 | (uint32_t)(uint8_t)v[1] << 16 | (uint32_t)(uint8_t)v[2] << 8 | (uint8_t)v[3];
+    size_t last_n = 0;
+    while (!want && millis() - t0 < 8000 && c->isConnected()) {
+      want = s_rx_len;
+      if (!want && rx->canRead()) {
+        std::string v = rx->readValue();
+        last_n = v.size();
+        if (v.size() >= 4)
+          want = (uint32_t)(uint8_t)v[0] << 24 | (uint32_t)(uint8_t)v[1] << 16 | (uint32_t)(uint8_t)v[2] << 8 | (uint8_t)v[3];
+      }
       if (!want) delay(100);
     }
     if (!want || want > 16384) {
       err = want ? tr("Antwort zu groß") : tr("keine Antwort");
+      // Fuer die Fehlersuche (Debug-Log): was hat das Geraet angeboten, was kam zurueck
+      log_w("Shelly-BT: %s auf %s – MTU %u, Anfrage %u Byte, rx_ctl: Lesen %d (zuletzt %u Byte), Benachrichtigung %d, "
+            "verbunden %d",
+            err.c_str(), method.c_str(), (unsigned)c->getMTU(), (unsigned)frame.size(), rx->canRead(), (unsigned)last_n,
+            notif, c->isConnected());
       return false;
     }
     std::string buf;

@@ -24,7 +24,7 @@ jobs:
             .pio
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
       - name: Bauen
-        run: pio run -e cyd-victron -e cyd-victron-en
+        run: pio run -e cyd-victron -e cyd-victron-en -e cyd-victron-st7789 -e cyd-victron-en-st7789
       - name: Firmware ablegen
         uses: actions/upload-artifact@v4
         with:
@@ -34,3 +34,7 @@ jobs:
             .pio/build/cyd-victron/firmware.factory.bin
             .pio/build/cyd-victron-en/firmware.bin
             .pio/build/cyd-victron-en/firmware.factory.bin
+            .pio/build/cyd-victron-st7789/firmware.bin
+            .pio/build/cyd-victron-st7789/firmware.factory.bin
+            .pio/build/cyd-victron-en-st7789/firmware.bin
+            .pio/build/cyd-victron-en-st7789/firmware.factory.bin

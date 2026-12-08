@@ -73,7 +73,8 @@ def flash_last(source, target, env):
     name = env["PIOENV"]
     app = os.path.join(env.subst("$BUILD_DIR"), env.subst("${PROGNAME}.bin"))
     slot1 = env.GetProjectOption("custom_app_slot", "") == "ota_1"
-    rel = os.path.join(_repo_root(env), "release", "lokal", name + ("@0x2F0000.bin" if slot1 else "-update.bin"))
+    rel = os.path.join(_repo_root(env), "release", "lokal",
+                       name + ("@0x%X.bin" % _app_offset(env) if slot1 else "-update.bin"))
     if not os.path.isfile(app):
         app = rel
     if not os.path.isfile(app):
@@ -122,7 +123,7 @@ def copy_release(source, target, env):
     factory = os.path.join(bdir, env.subst("${PROGNAME}.factory.bin"))
     copied = []
     if env.GetProjectOption("custom_app_slot", "") == "ota_1":   # Updater: nur die App, feste Adresse
-        dst = name + "@0x2F0000.bin"
+        dst = name + "@0x%X.bin" % _app_offset(env)   # ESP32/C3 0x2F0000, C6 0x2E0000
         shutil.copyfile(app, os.path.join(out, dst))
         copied.append(dst)
     else:

@@ -22,6 +22,7 @@
 
 #define HOBBY_SAT_ID "Hobby"
 #define HOBBY_BAT_KEY "hobby:bat"
+#define HOBBY_HEAT_KEY "trumaheat:hobby"   // Truma bzw. Heizung am CI-BUS als Heizungskachel (heat_ext.h)
 
 class NimBLEAdvertisedDevice;
 
@@ -50,6 +51,7 @@ std::string hobby_uart_status();        // Kabel
 uint32_t hobby_version();
 std::vector<SatPoint> hobby_points();
 bool hobby_switch(uint8_t idx, bool on);
+bool hobby_dim(uint8_t idx, int pct);   // Dimmer LIGHT_DIMn bzw. Kuehlschrank-Stufe (Kachel "Kühlschrank")
 bool hobby_battery(VictronInfo &v);     // Bordbatterie (IBS) als Batteriewaechter
 void hobby_search(uint32_t ms);         // Box suchen (Einstellungsseite offen)
 std::vector<HobbyCand> hobby_candidates();
@@ -72,6 +74,7 @@ inline std::string hobby_uart_status() { return ""; }
 inline uint32_t hobby_version() { return 0; }
 inline std::vector<SatPoint> hobby_points() { return {}; }
 inline bool hobby_switch(uint8_t, bool) { return false; }
+inline bool hobby_dim(uint8_t, int) { return false; }
 inline bool hobby_battery(VictronInfo &) { return false; }
 inline void hobby_search(uint32_t) {}
 inline std::vector<HobbyCand> hobby_candidates() { return {}; }

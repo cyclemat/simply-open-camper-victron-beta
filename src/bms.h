@@ -117,6 +117,51 @@
 #ifndef BMS_FRIDGE_ON
 #define BMS_FRIDGE_ON 1
 #endif
+// Truma Cooler C44 / C69 (Kompressor-Kuehlbox, Bluetooth): Ein/Aus, Soll je Zone. BETA, ungetestet.
+// docs/protokolle/truma_cooler_ble.md
+#ifndef BMS_TRUMA_COOLER_ON
+#define BMS_TRUMA_COOLER_ON 1
+#endif
+// Dometic CFX3 (DDM1) / CFX5 (DDM2) Kompressor-Kuehlbox, Bluetooth mit Kopplung, Dauerverbindung. BETA, ungetestet.
+// docs/protokolle/dometic_ddm.md
+#ifndef BMS_CFX_ON
+#define BMS_CFX_ON 1
+#endif
+// Engel MT35/MT45 (Kompressor-Kuehlbox, Bluetooth, ASCII-Hex-Rahmen): Soll, Akkuschutz. BETA, ungetestet.
+// docs/protokolle/engel_ble.md
+#ifndef BMS_BERGER_ON
+#define BMS_BERGER_ON 1        // Berger-Akku mit ASCII-Protokoll (App "Berger"), seit 0.2.31, BETA
+#endif
+#ifndef BMS_ENGEL_ON
+#define BMS_ENGEL_ON 1
+#endif
+// Thetford iNDUS (Toilette mit Grau-/Schwarzwassertank, Dosierung, optional Frischwasser): verbinden, lesen, trennen –
+// nur lesend. BETA, UNGETESTET. docs/protokolle/thetford_indus_ble.md. Nicht im Mini-Display (Platz).
+#ifndef BMS_INDUS_ON
+#if PANEL_SATELLITE
+#define BMS_INDUS_ON 0
+#else
+#define BMS_INDUS_ON 1
+#endif
+#endif
+// Liontron LiFePO4 mit EKOcast (Telink-Funkchip, Hersteller-ID 0x0211): Werte offen in Werbepaketen, keine Verbindung,
+// kein Passwort. BETA, ungetestet. Nach der Liontron-Doku "BLE ADV protocol" (2024) und dem Victron-Treiber von der
+// EKOcast-Seite (nur Protokollwissen, eigene Umsetzung). docs/protokolle/liontron_ekocast.md. Aeltere Liontron mit
+// JBD-BMS laufen weiter als JBD.
+#ifndef BMS_LIONTRON_ON
+#define BMS_LIONTRON_ON 1
+#endif
+// Akku am CAN-Bus mit dem verbreiteten Wechselrichter-Protokoll (Pylontech/SMA/Victron-kompatibel, 500 kbit/s, 0x351
+// Grenzen, 0x355 SoC/SoH, 0x356 V/A/°C, 0x359/0x35A Alarme, 0x35C Freigaben, 0x35E Hersteller). Nur mithoeren – ein
+// anderer Teilnehmer (Wechselrichter, Cerbo) muss die Nachrichten bestaetigen. BETA, ungetestet. Wirkt nur mit WITH_CAN.
+// Protokollwissen u. a. aus mr-manuel/venus-os_dbus-serialbattery (AGPL-3.0) – eigene Umsetzung, kein Code uebernommen.
+#ifndef BMS_CANBAT_ON
+#define BMS_CANBAT_ON 1
+#endif
+#define BMS_CAN_KEY "can-pylontech-bus"   // Platzhalter statt MAC (17 Zeichen wie eine MAC-Adresse)
+// Akku am RS485-Kabel (Modus "Akku (BMS)" eines RS485-Anschlusses): ein Akku je Anschluss, Platzhalter
+// "rs485-batt-bus-01" bzw. "-02" statt MAC. Schalter BMS_RS485_ON in bms_wire.h. BETA, ungetestet.
+#define BMS_RS485_KEY_FMT "rs485-batt-bus-%02d"
 #define BMS_TANKS 4   // Kanaele je SuperSense-Tankmodul
 
 // Hoechstzahl eingerichteter Geraete (Akkus, Power Stations, Sensoren, Heizung, Kuehlbox zusammen). Sensoren
@@ -148,7 +193,18 @@ enum BmsModel : uint8_t {
   BMS_BTHOME = 30,   // BTHome v2 (nur Werbepakete)
   BMS_HEATER = 31,   // China-Dieselheizung
   BMS_FRIDGE = 32,   // Kompressor-Kuehlbox
-  BMS_BRIGHTEMS = 33 // Power Station mit App "BrightEMS" (Fossibot, AFERIY, Sydpower, ABOK)
+  BMS_BRIGHTEMS = 33, // Power Station mit App "BrightEMS" (Fossibot, AFERIY, Sydpower, ABOK)
+  BMS_INDUS = 34,     // Thetford iNDUS Sanitaersystem (bms_indus.inc)
+  BMS_LIONTRON = 35,  // Liontron EKOcast (nur Werbepakete)
+  BMS_CANBAT = 36,    // Akku am CAN-Bus (Pylontech-Protokoll, nur mithoeren)
+  BMS_RS485 = 37,     // Akku am RS485-Kabel (JBD, Daly, JK – Abfrage in rs485.cpp, Auswertung bms_wire.cpp)
+  BMS_TRUMA_C44 = 38, // Truma Cooler C44 (eine Zone, Turbo)
+  BMS_TRUMA_C69 = 39, // Truma Cooler C69 (zwei Zonen)
+  BMS_CFX = 40,       // Dometic CFX3 / CFX5 (Kuehlbox, Dauerverbindung)
+  BMS_ENGEL = 41,     // Engel MT35/MT45 (Kuehlbox, Dienst 0x1000)
+  BMS_BERGER = 42,    // Berger-Akku, ASCII ":…~" (App "Berger"; nur von Hand zuzuordnen)
+  BMS_RENOGY_PS = 43, // Renogy-Powerstation (BT-TH-… mit Modell RPS…-PCS-…: "Phoenix"; RNGRPS…: "PEX"), BETA
+  BMS_RENOGY_SHUNT500 = 44  // Renogy Smart Shunt 500 (RNGSHUNT500…, Modbus), BETA
 };
 
 // Geraeteart (bestimmt die Kachel: Akku/Shunt = Batteriewaechter, sonst Solar, Ladebooster, Wechselrichter)
@@ -162,10 +218,22 @@ enum BmsDev : uint8_t {
 BmsDev bms_dev_of(BmsModel m);
 // Rubrik in den Einstellungen/Weboberflaechen: Akkus (inkl. Shunt, Renogy-Laderegler …), Power Stations, Sensoren
 // (Klima, Tank, BTHome), Dieselheizung/Kuehlbox (unter Gas/Heizung)
-enum BmsCat : uint8_t { BMS_CAT_BAT = 0, BMS_CAT_PS = 1, BMS_CAT_SENSOR = 2, BMS_CAT_HEAT = 3 };
+enum BmsCat : uint8_t { BMS_CAT_BAT = 0, BMS_CAT_PS = 1, BMS_CAT_SENSOR = 2, BMS_CAT_HEAT = 3, BMS_CAT_FRIDGE = 4 };   // Heizung / Kuehlbox: eigene Menuepunkte
 BmsCat bms_cat_of(BmsModel m);
 // Abgleich/Erweiterung nach patman15/aiobmsble (Apache-2.0): Daly-Varianten und -Erkennung, JK-Aufbau nach
 // Firmware-Version, LiTime/Redodo-Hersteller-ID 0x585A, Renogy (BT-TH-…), Eco-Worthy (ECO-WORTHY…/DCHOUSE…).
+
+// Thetford iNDUS: Fuellstaende 0 Schwarz-, 1 Grau-, 2 Frischwasser in % (-1 = keiner), Meldung (7-stelliger Code),
+// Ausstattung, Tankvolumen/Schwellen (Schwarz, Grau) und Kartuschen A/B/C (Spuel-, Grau-, Schwarzwasser)
+struct IndusVals {
+  int lvl[3] = {-1, -1, -1};
+  int32_t err = 0;
+  float volt = NAN, temp = NAN;
+  int8_t fw = -1, crtu = -1;                                     // Frischwasser-/Dosiermodul vorhanden (-1 unbekannt)
+  int vol[2] = {-1, -1}, full[2] = {-1, -1}, warn[2] = {-1, -1};   // Volumen (l), Voll-/Warnschwelle (%)
+  int cart[3] = {-1, -1, -1};                                    // Kartusche: Fuellstand, -1 keine, -2 unbekannt
+};
+std::string bms_indus_msg(int32_t code, int *level = nullptr);   // Meldung als Text ("" = keine), level 1 = Warnung
 
 struct BmsInfo {
   std::string key, mac, name;
@@ -187,6 +255,8 @@ struct BmsInfo {
   int capacity_ah = 0;                // Nennkapazitaet (Power Quarry, fuer die Restzeit)
   std::vector<uint16_t> cells_mv;     // Zellspannungen (Power Quarry)
   uint32_t alarms = 0;                // Alarmbits (Power Quarry binaer), 0 = keine
+  // Lade-/Entladegrenzen, die der Akku dem Wechselrichter vorgibt (CAN-Akku), NAN = unbekannt
+  float lim_cv = NAN, lim_cc = NAN, lim_dv = NAN, lim_dc = NAN;
   std::string status;                 // "Verbunden", "Verbinde …", "Nicht erreichbar" …
   // Renogy-Geraete (dev != Akku): volt/amp = Batterie bzw. Ladestrom; NAN/-1 = unbekannt
   uint8_t dev = BMS_DEV_BATTERY;      // BmsDev
@@ -199,13 +269,15 @@ struct BmsInfo {
   int chg_state = -1;                 // Ladephase bzw. Zustand in Victron-Nummerierung (victron_state_text)
   // Power Stations: Leistungen in W, Schalter -1 unbekannt / 0 aus / 1 an
   float ps_in_w = NAN, ps_out_w = NAN, ps_ac_in_w = NAN, ps_dc_in_w = NAN, ps_ac_out_w = NAN, ps_dc_out_w = NAN;
-  int8_t ac_on = -1, dc_on = -1;
-  bool can_ac = false, can_dc = false;   // Ausgang schaltbar (bms_set_output)
+  int8_t ac_on = -1, dc_on = -1, usb_on = -1;
+  bool can_ac = false, can_dc = false, can_usb = false;   // Ausgang schaltbar (bms_set_output, bms_set_usb)
   int remain_min = -1;                // Restzeit laut Geraet
   // Tankmodul (BMS_DEV_TANK): Fuellstand % und Temperatur je Kanal, -1/NAN = kein Sensor am Kanal
   int tank_pct[BMS_TANKS] = {-1, -1, -1, -1};
   int tank_raw[BMS_TANKS] = {-1, -1, -1, -1};
   float tank_temp[BMS_TANKS] = {NAN, NAN, NAN, NAN};
+  uint8_t tank_names = 0;   // 0 = "Tank 1…4", 1 = iNDUS (Schwarz-, Grau-, Frischwasser), victron.h vic_tank_name
+  IndusVals in;             // Thetford iNDUS
   // Klima-Sensor (BMS_DEV_CLIMATE): temp = Temperatur, volt = Batterie; NAN/-1 = nicht gemeldet
   float hum = NAN, press = NAN, pm25 = NAN;   // % rF, hPa, µg/m³
   int co2 = -1;                               // ppm (Ruuvi Air)
@@ -222,6 +294,9 @@ struct BmsInfo {
   float ht_case = NAN;
   // Kuehlbox: an -1/0/1, Eco -1/0/1, Zonen 0..2, Soll/Ist je Zone in °C (-128 = keiner), waehlbarer Bereich
   int fr_on = -1, fr_eco = -1, fr_zones = 0, fr_set[2] = {-128, -128}, fr_cur[2] = {-128, -128}, fr_min = -20, fr_max = 20;
+  // Panel: Geraet haengt an einem Satelliten (Name des Satelliten, "" = am Panel). Einrichten, Umbenennen und Entfernen
+  // gehen dann nur in der Weboberflaeche des Satelliten; Werte und Bedienen wie bei eigenen Geraeten.
+  std::string sat;
 };
 
 struct BmsFound {
@@ -273,6 +348,7 @@ void bms_rename(const std::string &mac, const std::string &name);
 void bms_set_pin(const std::string &mac, const std::string &pin);   // Kopplungs-PIN (nur Ziffern, "" = keine)
 std::vector<std::string> bms_log();                   // letzte Meldungen (Fehlersuche ueber die Weboberflaeche)
 bool bms_set_output(const std::string &mac, bool ac, bool on);   // Power Station: AC- bzw. DC-Ausgang schalten
+bool bms_set_usb(const std::string &mac, bool on);               // Power Station: USB-Ausgang schalten (Renogy)
 // Dieselheizung: what 0 = ein/aus (value 1/0), 1 = Stufe (1..10), 2 = Solltemperatur (°C)
 bool bms_heater_cmd(const std::string &mac, int what, int value);
 // Kuehlbox: what 0 = ein/aus (value 1/0), 1 = Soll Zone 1 (°C), 2 = Soll Zone 2 (°C)
@@ -288,13 +364,21 @@ std::string bms_value_text(const BmsInfo &b);         // Kurzfassung ("78 %  · 
 std::vector<std::pair<std::string, std::string>> bms_rows(const BmsInfo &b);   // alle Werte (Bezeichnung, Wert)
 std::string bms_cells_text(const BmsInfo &b);   // "3,312–3,327 V  ·  Δ 15 mV", "" ohne Zellwerte
 std::vector<std::pair<std::string, std::string>> bms_cell_rows(const BmsInfo &b);   // je Zelle eine Zeile
+// Akku am RS485-Kabel: Werte einer Abfrage von rs485.cpp (proto: BmsWireProto aus bms_wire.h)
+struct BmsWireVals;
+void bms_wire_feed(int bus, uint8_t proto, const BmsWireVals &v);
+// Diagnose (serieller Befehl "renogy scan"): beim naechsten Abruf eines Renogy-Geraets die bekannten Registerbereiche
+// roh ins Debug-Log schreiben (unbekannte Geraete wie Powerstations zuordnen)
+void bms_renogy_scan();
 #else
+inline void bms_renogy_scan() {}
 inline void bms_begin() {}
 inline uint32_t bms_version() { return 0; }
 inline bool bms_has_devices() { return false; }
 inline std::vector<BmsInfo> bms_list() { return {}; }
 inline bool bms_get(const std::string &, BmsInfo &) { return false; }
 inline bool bms_set_output(const std::string &, bool, bool) { return false; }
+inline bool bms_set_usb(const std::string &, bool) { return false; }
 inline bool bms_heater_cmd(const std::string &, int, int) { return false; }
 inline bool bms_fridge_cmd(const std::string &, int, int) { return false; }
 #endif

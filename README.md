@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Gas-Mopeka-2E7D32" alt="Mopeka">
   <img src="https://img.shields.io/badge/Cloud-keine-brightgreen" alt="Ohne Cloud">
   <img src="https://img.shields.io/badge/Lizenz-PolyForm%20Noncommercial-blue" alt="Lizenz PolyForm Noncommercial">
-  <img src="https://img.shields.io/badge/Version-0.2.9-F3A43B" alt="Version">
+  <img src="https://img.shields.io/badge/Version-0.2.33-F3A43B" alt="Version">
 </p>
 
 > Die schlanke Ausgabe von Simple Open Camper (S.O.C.) für alle, die **Victron, Gas und Akkus** sehen und bedienen
@@ -51,6 +51,17 @@ Die Victron Edition gibt es für **zwei Geräte** – gleiche Funktionen, versch
 Beide laufen. Funktionen mit *(Beta)* sind eingebaut, aber **noch nicht an echter Hardware getestet** –
 Rückmeldungen und Fotos sind sehr willkommen (siehe [Fehler und Wünsche](#-fehler-und-wünsche)).
 
+> ⚠️ **CYD: Der Speicher ist voll.** Das CYD (ESP32 ohne PSRAM) ist mit den jetzigen Funktionen am Limit – der
+> Programmspeicher ist zu 87 % belegt, im Betrieb bleiben nur rund 20 KB Arbeitsspeicher frei. **Neue Funktionen kommen
+> deshalb nicht mehr aufs CYD** (ein Versuch mit einer GX-Übersicht als eigene Seite ließ es neu starten). Es bekommt
+> weiter Fehlerbehebungen. Wer mehr will: das **Waveshare 7"** oder im großen Projekt
+> [Simple Open Camper](https://github.com/cyclemat/simple-open-camper) das **Freenove 2,8" Touch** (ESP32-S3 mit 8 MB PSRAM,
+> gleiche Größe wie das CYD, *Beta*).
+>
+> *EN:* **The CYD is out of memory.** With its current features the CYD (ESP32 without PSRAM) is at its limit, so it
+> will **not get new features** any more – only bug fixes. For more, use the **Waveshare 7"** or the **Freenove 2.8" Touch**
+> (ESP32-S3 with 8 MB PSRAM, same size) in the main project.
+
 ## ✨ Was es kann
 
 | | |
@@ -58,7 +69,7 @@ Rückmeldungen und Fotos sind sehr willkommen (siehe [Fehler und Wünsche](#-feh
 | 🔋 **Cerbo GX** (optional) | Batterie, Solar (Summe und jeder Laderegler einzeln), Netz/Landstrom, Ladegerät, Wechselrichter, DC-DC-Lader (Orion XS/Smart), Lichtmaschinenregler, DC-System – per MQTT im WLAN, der GX wird automatisch gefunden |
 | 🔥 **Truma LevelControl** | Füllstand der Gasflaschen (%, kg, Akku des Sensors) per Bluetooth, bis zu 4 Sensoren |
 | 💧 **SuperSense** *(Beta)* | Tankmodul „SSBT…“ (bis 4 Tanksensoren, auch SuperSense PRO mit Bluetooth) per Bluetooth – **ungetestet**, Rückmeldungen willkommen |
-| 💧 **Simarine STRx** *(Beta)* | Tanksensoren STR1/STR2/STR3 per Bluetooth-Broadcast – offen oder mit dem Schlüssel aus der Simarine-App, **kein App-Key nötig** – **ungetestet** |
+| 💧 **Simarine STRx** *(STR1 getestet, STR2/STR3 Beta)* | Tanksensoren STR1/STR2/STR3 per Bluetooth-Broadcast – offen oder mit dem Schlüssel aus der Simarine-App, **kein App-Key nötig** – **STR1 erfolgreich getestet**, STR2/STR3 ungetestet |
 | 🔥 **Dieselheizung** *(Beta)* | Vevor/Hcalory (AirHeaterBLE), HeaterCC/AirHeater – an/aus, Stufe/Temperatur, Fehler; bedienbar in der Weboberfläche – **ungetestet** |
 | 🧊 **Kühlbox** *(Beta)* | Alpicool, IceCube/Plug-in Festivals, Bodega u. a. – Ist/Soll je Zone; bedienbar in der Weboberfläche – **ungetestet** |
 | 📡 **BTHome** *(Beta)* | Shelly BLU (Tür, Bewegung, Taster, H&T), Xiaomi mit pvvx-Firmware u. v. a. – Zustand bzw. Temperatur/Feuchte, auch verschlüsselt – **ungetestet** |
@@ -284,7 +295,7 @@ leer“ stehen im Status.
 
 Das Protokoll ist nachgebaut, nicht vom Hersteller dokumentiert. Bitte meldet, ob die Werte stimmen (Issue).
 
-### Simarine STRx-Tanksensoren (Beta, ungetestet)
+### Simarine STRx-Tanksensoren (STR1 getestet, STR2/STR3 Beta)
 
 Die Simarine-Tanksensoren **STR1** (analog), **STR2** (NMEA 2000) und **STR3** (RV-C) können ihren Füllstand per
 Bluetooth senden („Broadcast“). Das Display hört nur mit – keine Kopplung, **kein App-Key nötig**.
@@ -442,6 +453,11 @@ in `release/vorher/`:
   aktualisieren, ohne die Einstellungen zu verlieren: `esptool.py --chip esp32 write_flash 0x10000 ota/victron-display-cyd.bin`,
 - `release/ota/victron-display-cyd.bin` – für spätere **Updates über die Weboberfläche** (**Firmware → Hochladen**).
 - Englische Fassung: dieselben Dateien mit `-en` (`release/victron-display-cyd-en.bin`, `release/ota/victron-display-cyd-en.bin`).
+- **CYD mit ST7789-Display** *(Beta)*: Manche CYDs haben statt des ILI9341 einen ST7789. Stimmt das Bild mit der normalen
+  Firmware nicht (blass, falsche Farben, auf dem Kopf), die Alternativ-Firmware nehmen: im Web-Flasher Gerät
+  **„CYD ST7789“** bzw. die Dateien mit `-st7789` (`release/victron-display-cyd-st7789.bin`,
+  `release/ota/victron-display-cyd-st7789.bin`, englisch `…-cyd-en-st7789.bin`). Der CYD2USB mit USB-C braucht sie
+  nicht – den erkennt die normale Firmware selbst. Danke an ulrichhorn76 (Issue #18).
 
 **Selbst bauen** mit [PlatformIO](https://platformio.org/) (VS Code):
 
@@ -531,6 +547,10 @@ the whole camper (Zigbee, rules, Truma/Alde heating, Home Assistant, app, everyt
 **Install from the browser:** [web flasher](https://cyclemat.github.io/simply-open-camper-victron-beta/) – choose **English**,
 click “Install”. Ready-made files: `release/victron-display-cyd-en.bin` (first install via USB, address 0x0, erases
 settings) and `release/ota/victron-display-cyd-en.bin` (update via the web interface).
+**CYD with an ST7789 display** *(beta)*: some CYDs have an ST7789 instead of the ILI9341. If the picture is wrong with the
+normal firmware (pale, wrong colours, upside down), use the alternative firmware: device **“CYD ST7789”** in the web
+flasher, or the files `release/victron-display-cyd-en-st7789.bin` / `release/ota/victron-display-cyd-en-st7789.bin`.
+The CYD2USB with USB-C does not need it – the normal firmware detects it. Thanks to ulrichhorn76 (issue #18).
 
 If it helps you: **[☕ support CycleMat on PayPal](https://paypal.me/cyclemat)** – or with hardware from my **[🎁 Amazon wish list](https://www.amazon.de/hz/wishlist/ls/V9DTDQH5OGB7)**
 </details>
