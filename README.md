@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Gas-Mopeka-2E7D32" alt="Mopeka">
   <img src="https://img.shields.io/badge/Cloud-keine-brightgreen" alt="Ohne Cloud">
   <img src="https://img.shields.io/badge/Lizenz-PolyForm%20Noncommercial-blue" alt="Lizenz PolyForm Noncommercial">
-  <img src="https://img.shields.io/badge/Version-0.2.33-F3A43B" alt="Version">
+  <img src="https://img.shields.io/badge/Version-0.2.34-F3A43B" alt="Version">
 </p>
 
 > Die schlanke Ausgabe von Simple Open Camper (S.O.C.) für alle, die **Victron, Gas und Akkus** sehen und bedienen
@@ -52,14 +52,14 @@ Beide laufen. Funktionen mit *(Beta)* sind eingebaut, aber **noch nicht an echte
 Rückmeldungen und Fotos sind sehr willkommen (siehe [Fehler und Wünsche](#-fehler-und-wünsche)).
 
 > ⚠️ **CYD: Der Speicher ist voll.** Das CYD (ESP32 ohne PSRAM) ist mit den jetzigen Funktionen am Limit – der
-> Programmspeicher ist zu 87 % belegt, im Betrieb bleiben nur rund 20 KB Arbeitsspeicher frei. **Neue Funktionen kommen
-> deshalb nicht mehr aufs CYD** (ein Versuch mit einer GX-Übersicht als eigene Seite ließ es neu starten). Es bekommt
-> weiter Fehlerbehebungen. Wer mehr will: das **Waveshare 7"** oder im großen Projekt
+> Programmspeicher ist zu 88 % belegt, im Betrieb bleiben nur rund 20 KB Arbeitsspeicher frei. **Neue Funktionen kommen
+> deshalb nicht mehr aufs CYD** (ein Versuch mit einer GX-Übersicht als eigene Seite ließ es neu starten) – einzige
+> Ausnahme ist die Wasserwaage *(Beta)*. Es bekommt weiter Fehlerbehebungen. Wer mehr will: das **Waveshare 7"** oder im großen Projekt
 > [Simple Open Camper](https://github.com/cyclemat/simple-open-camper) das **Freenove 2,8" Touch** (ESP32-S3 mit 8 MB PSRAM,
 > gleiche Größe wie das CYD, *Beta*).
 >
 > *EN:* **The CYD is out of memory.** With its current features the CYD (ESP32 without PSRAM) is at its limit, so it
-> will **not get new features** any more – only bug fixes. For more, use the **Waveshare 7"** or the **Freenove 2.8" Touch**
+> will **not get new features** any more (the only exception is the spirit level, *beta*) – only bug fixes. For more, use the **Waveshare 7"** or the **Freenove 2.8" Touch**
 > (ESP32-S3 with 8 MB PSRAM, same size) in the main project.
 
 ## ✨ Was es kann
@@ -74,6 +74,7 @@ Rückmeldungen und Fotos sind sehr willkommen (siehe [Fehler und Wünsche](#-feh
 | 🧊 **Kühlbox** *(Beta)* | Alpicool, IceCube/Plug-in Festivals, Bodega u. a. – Ist/Soll je Zone; bedienbar in der Weboberfläche – **ungetestet** |
 | 📡 **BTHome** *(Beta)* | Shelly BLU (Tür, Bewegung, Taster, H&T), Xiaomi mit pvvx-Firmware u. v. a. – Zustand bzw. Temperatur/Feuchte, auch verschlüsselt – **ungetestet** |
 | 🌡️ **Ruuvi** *(Beta)* | Ruuvi Tag / Ruuvi Air per Bluetooth: Temperatur, Luftfeuchte, Luftdruck (Air: CO₂, Feinstaub) – **ungetestet** |
+| 📐 **Wasserwaage** *(Beta)* | CYD: wie schief Wohnwagen oder Reisemobil stehen und was zu tun ist (Seite/Stützrad in cm bzw. Keilhöhe je Rad), Vollbild mit Draufsicht und Libelle, drehbar – Sensor **MPU-6050 am Stecker CN1** oder **Ruuvi Tag** – **ungetestet** |
 | 🌡️ **SwitchBot** *(Beta)* | Thermo-Hygrometer Meter, Meter Plus, Outdoor Meter per Bluetooth: Temperatur, Luftfeuchte, Batterie – **ungetestet** |
 | ⚖️ **Senso4s** *(Beta)* | Gasflaschen-Waage Basic/Plus per Bluetooth – Füllstand in % und kg – **ungetestet** |
 | 🛢️ **Mopeka** | Gasflaschen und Tanks per Bluetooth (Pro Check, Pro Plus, Pro Check Universal/H2O, Pro-200, TD40/TD200, Lippert BottleCheck, Check Standard/XL), bis zu 4 Sensoren |
@@ -332,6 +333,34 @@ Feld **PIN / Passwort**.
 
 Genauso die **SwitchBot**-Thermo-Hygrometer (Meter, Meter Plus, Outdoor Meter): erscheinen als „SwitchBot Meter“,
 Kachel mit Temperatur und Luftfeuchte, im Detail der Batteriestand. Ein SwitchBot-Hub ist nicht nötig.
+
+### Wasserwaage (Beta, ungetestet)
+
+Zeigt, wie schief Wohnwagen oder Reisemobil stehen und was zu tun ist: beim **Wohnwagen** welche Seite und das Stützrad
+wie viele Zentimeter, beim **Reisemobil** die Keilhöhe je Rad (rot, wenn die Keile nicht reichen). Die Kachel
+„Wasserwaage“ antippen öffnet das **Vollbild** mit Draufsicht und Libelle; antippen schließt es wieder.
+
+**Sensor** – einer von beiden:
+- **MPU-6050** (Platine GY-521, ein paar Euro) direkt am Stecker **CN1** des CYD:
+
+  | CN1 | MPU-6050 |
+  |---|---|
+  | 3,3 V | VCC |
+  | GND | GND |
+  | GPIO 27 | SDA |
+  | GPIO 22 | SCL |
+
+  Das CYD liegt dann am besten fest im Fahrzeug (z. B. an der Wand) – der Sensor sitzt ja mit dran.
+- **Ruuvi Tag** per Bluetooth: erst bei **Sensoren per Bluetooth** hinzufügen, dann bei der Wasserwaage auswählen.
+
+**Einrichten** (Weboberfläche → Wasserwaage): einschalten, Sensor und Fahrzeug wählen, Spurweite und Achse bis Stützrad
+bzw. Radstand und Keilhöhe eintragen. Auf einem ebenen Platz den **Nullpunkt** setzen, dann mit dem **Assistenten** die
+Einbaulage bestimmen (Front anheben, optional rechte Seite). **Wo** der Sensor sitzt, ist egal, nur **wie herum**.
+Ist das Display quer oder kopfüber eingebaut, dreht **Anzeige drehen** (0°/90°/180°/270°) Draufsicht und Libelle mit.
+
+*EN:* **Spirit level (beta, untested):** MPU-6050 on connector CN1 (3.3 V, GND, GPIO 27 = SDA, GPIO 22 = SCL) or a
+Ruuvi Tag. Set it up in the web interface (Spirit level): sensor, vehicle, dimensions, zero point, mounting assistant,
+rotation of the view. Tap the tile on the display for the full-screen view.
 
 ### Akkus und Power Stations per Bluetooth
 

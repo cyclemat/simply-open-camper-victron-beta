@@ -127,6 +127,11 @@ button.p{background:var(--ac);border-color:var(--ac);color:#fff}button.d{color:v
 <div class="row" style="margin-top:8px"><button id="bShScan" style="flex:none">Shellys suchen</button></div>
 <div id="shFound"></div></div>
 
+<div class="card" id="lvCard" style="display:none"><h2>Wasserwaage (Beta)</h2>
+<p class="hint">Zeigt, wie schief Wohnwagen oder Reisemobil stehen und was zu tun ist – beim Wohnwagen welche Seite und das Stützrad wie viele Zentimeter, beim Reisemobil die Keilhöhe je Rad. Sensor: ein MPU-6050 am Stecker CN1 des Displays (3,3 V, GND, GPIO 27 = SDA, GPIO 22 = SCL) oder ein Ruuvi Tag (oben unter „Sensoren per Bluetooth“ hinzufügen). Wo der Sensor sitzt, ist egal – nur wie herum er sitzt, zählt. Am Display die Kachel „Wasserwaage“ antippen: Vollbild mit Draufsicht und Libelle.</p>
+<label class="ck"><input type="checkbox" id="lvOn">Wasserwaage einschalten</label>
+<div id="lvBox"></div></div>
+
 <div class="card"><h2>Ampel-LED (Rückseite)</h2>
 <p class="hint">Die farbige LED auf der Rückseite zeigt einen Füllstand: bis 10 % rot, bis 50 % orange, darüber grün. Ohne Messwert bleibt sie aus.</p>
 <label class="f"><span>LED zeigt</span><select id="ledMode"><option value="1">Automatisch (Batterie, sonst Gas)</option><option value="2">Batterie (Ladezustand)</option><option value="3">Gas (leerste Flasche)</option><option value="0">Aus</option></select></label>
@@ -300,7 +305,7 @@ $('#apOn').onchange=apShow;
 $('#bApSave').onclick=()=>{const pw=$('#apPw').value;if($('#apOn').checked&&pw&&pw.length<8)return toast('Das WLAN-Passwort braucht mindestens 8 Zeichen.',true);
  post('/api/appw',{on:$('#apOn').checked,pw:pw}).then(()=>{$('#apPw').value='';toast('Gespeichert – das Einrichtungs-WLAN startet gleich mit der neuen Einstellung neu.');apLoad()}).catch(e=>toast(e.message,true))};
 async function load(){try{const r=await fetch('/api/state');if(r.status===401){const j=await r.json();if(AUTH!==j.auth)showAuth(j.auth);return}
- AUTH=null;$('#authCard').style.display='none';$('#app').style.display='';S=await r.json();if(!loaded){fill();apLoad();dbLoad();loaded=true}render();renderCtl();ledShow();ldrShow()}catch(e){$('#hSub').textContent='Keine Verbindung zum Display …'}}
+ AUTH=null;$('#authCard').style.display='none';$('#app').style.display='';S=await r.json();if(!loaded){fill();apLoad();dbLoad();loaded=true}render();renderCtl();ledShow();ldrShow();lvRender()}catch(e){$('#hSub').textContent='Keine Verbindung zum Display …'}}
 $('#bScanW').onclick=async()=>{$('#bScanW').disabled=true;$('#bScanW').textContent='Suche …';try{const r=await fetch('/api/wifiscan');const j=await r.json();if(!r.ok)throw new Error(j.error||'Suche fehlgeschlagen');
  $('#netList').innerHTML=j.networks.length?j.networks.map((n,i)=>`<div class="dev"><div class="t">${esc(n.ssid)}<div class="v">Signal ${sig(n.rssi)}${n.open?' · offen':''}</div></div><button data-net="${i}" style="flex:none">Wählen</button></div>`).join(''):'<p class="hint">Keine Netze gefunden.</p>';
  $('#netList')._n=j.networks}catch(e){toast(e.message,true)}$('#bScanW').disabled=false;$('#bScanW').textContent='Netze suchen'};
@@ -361,6 +366,37 @@ $('#bUpd').onclick=async()=>{if(!confirm('In den Update-Modus starten? Die Anzei
 $('#bFw').onclick=async()=>{const f=$('#fwFile').files[0];if(!f)return toast('Erst eine .bin-Datei wählen',true);if(S.upd_slot&&f.size>S.upd_slot)return toast('Zu groß für den Updater-Bereich – die Firmware bitte über den Update-Modus aufspielen.',true);const fd=new FormData();fd.append('fw',f);$('#bFw').disabled=true;$('#bFw').textContent='Lädt hoch …';
  try{const r=await fetch('/api/update?size='+f.size,{method:'POST',body:fd});const j=await r.json();if(j.ok){toast('Firmware übernommen – Neustart …');setTimeout(()=>location.reload(),9000)}else toast(j.error||'Fehlgeschlagen',true)}catch(e){toast('Hochladen fehlgeschlagen',true)}$('#bFw').disabled=false;$('#bFw').textContent='Hochladen'};
 $('#bReboot').onclick=()=>confirm('Display neu starten?')&&act('/api/reboot',{},'Startet neu …');
+// Wasserwaage (Beta): Sensor, Fahrzeug, Drehung der Vollbild-Ansicht, Masse, Einbaulage, Assistent, Nullpunkt
+let lvMsg='';
+function lvRender(){const L=S.level;if(!L)return;$('#lvCard').style.display='';
+ if(document.activeElement&&document.activeElement.closest('#lvBox'))return;
+ $('#lvOn').checked=L.on;if(!L.on){$('#lvBox').innerHTML='';return}
+ const n=L.now||{},col=n.state===0?'var(--ok)':n.state===1?'var(--warn)':'var(--err)',dg=x=>(x>0.04?'+':x<-0.04?'-':'')+Math.abs(x).toFixed(1).replace('.',',')+'°';
+ const opt=(v,t,c)=>`<option value="${v}" ${v==c?'selected':''}>${t}</option>`,src=L.sources||[];
+ let h=`<div class="row"><label class="f"><span>Sensor</span><select data-lv="src"><option value="">– bitte wählen –</option>${src.map(x=>opt(esc(x.key),esc(x.name),L.src)).join('')}</select></label>
+ <label class="f"><span>Fahrzeug</span><select data-lv="type">${opt(0,'Wohnwagen',L.type)}${opt(1,'Reisemobil',L.type)}</select></label>
+ <label class="f"><span>Anzeige drehen (im Uhrzeigersinn)</span><select data-lv="rot">${[0,1,2,3].map(i=>opt(i,i*90+'°',L.rot)).join('')}</select></label></div>`;
+ h+=n.has?`<p style="font-size:18px;font-weight:700;color:${col};margin:6px 0 2px">${esc(n.note)}</p><p class="hint" style="margin-top:0">Neigung längs ${dg(n.pitch)} (+ = Front tiefer) · quer ${dg(n.roll)} (+ = rechte Seite höher)</p>`:`<p class="hint">${esc(n.status||'Noch kein Wert vom Sensor.')}</p>`;
+ h+=`<h2 class="sec">Fahrzeugmaße</h2><div class="row"><label class="f"><span>Spurweite (cm)</span><input type="number" min="100" max="300" data-lv="track" value="${L.track}"></label>`
+  +(L.type?`<label class="f"><span>Radstand (cm)</span><input type="number" min="150" max="700" data-lv="wb" value="${L.wb}"></label><label class="f"><span>Höchste Keilstufe (cm)</span><input type="number" min="2" max="40" data-lv="ramp" value="${L.ramp}"></label>`
+  :`<label class="f"><span>Achse bis Stützrad (cm)</span><input type="number" min="100" max="900" data-lv="hitch" value="${L.hitch}"></label>`)
+  +`<label class="f"><span>Gerade bis (°)</span><input type="number" min="0.1" max="2" step="0.1" data-lv="tol" value="${L.tol}"></label></div>`;
+ const ys=[0,90,180,270].includes(Math.round(L.yaw))?Math.round(L.yaw):-1;
+ h+=`<h2 class="sec">Einbaulage</h2><div class="row"><label class="f"><span>Kante bzw. Pfeil des Sensors zeigt nach</span><select data-lv="yaw">${opt(0,'vorne',ys)}${opt(90,'rechts',ys)}${opt(180,'hinten',ys)}${opt(270,'links',ys)}${ys<0?opt(L.yaw,'vom Assistenten bestimmt ('+Math.round(L.yaw)+'°)',L.yaw):''}</select></label></div>
+ <label class="ck"><input type="checkbox" data-lv="mirror" ${L.mirror?'checked':''}>Links und rechts vertauscht (Sensor kopfüber)</label>
+ <p class="hint">MPU-6050: die X-Achse der Platine (Aufdruck) ist die Kante. Ruuvi Tag: die Seite mit dem Schriftzug oben. Sicherer: den Assistenten nehmen, der findet die Einbaulage selbst.</p>`;
+ const st=n.wiz||0;
+ h+=`<h2 class="sec">Assistent für die Einbaulage</h2>${lvMsg?`<p class="hint" style="color:var(--tx)">${esc(lvMsg)}</p>`:''}`
+  +(st===0?`<p class="hint">Erst gerade hinstellen und den Nullpunkt setzen. Dann führt der Assistent in zwei kurzen Schritten durch: Front anheben (Reisemobil: auf die Keile fahren, Wohnwagen: Stützrad hochkurbeln), danach optional die rechte Seite.</p><div class="row"><button data-lvw="start" style="flex:none">Assistent starten</button></div>`
+  :`<div class="row"><button class="p" data-lvw="${st===1?'front':'right'}" style="flex:none">Nächster Schritt</button><button data-lvw="${st===1?'cancel':'done'}" style="flex:none">${st===1?'Assistent abbrechen':'Assistent beenden'}</button></div>`);
+ h+=`<h2 class="sec">Nullpunkt</h2><p class="hint">Einmal auf einem ebenen Platz setzen (mit einer echten Wasserwaage prüfen) – danach muss der Sensor nicht genau gerade eingebaut sein.</p><div class="row"><button id="bLvZero" style="flex:none">Nullpunkt setzen</button></div>`;
+ $('#lvBox').innerHTML=h}
+const lvPost=d=>post('/api/level',d).then(r=>{if(r&&r.msg)lvMsg=r.msg;load();return r}).catch(e=>toast(e.message,true));
+$('#lvOn').onchange=()=>lvPost({on:$('#lvOn').checked});
+$('#lvBox').addEventListener('change',e=>{const t=e.target,k=t.dataset.lv;if(!k)return;lvPost({[k]:t.type==='checkbox'?t.checked:k==='src'?t.value:+t.value})});
+$('#lvBox').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.lvw){lvMsg='';lvPost({wiz:b.dataset.lvw})}
+ if(b.id==='bLvZero'&&confirm('Steht das Fahrzeug jetzt wirklich gerade? Der bisherige Nullpunkt wird ersetzt.'))lvPost({zero:true}).then(r=>{if(r)toast('Nullpunkt gesetzt.')})});
 let DP=null,dSel=null,dG=null;
 function ldrShow(){const l=S.light;if(!l||l.ldr<0)return;$('#ldrNow').textContent='Lichtsensor zurzeit: '+l.ldr+' – '+(l.night?'dunkel':'hell')+(l.auto?'.':' (Automatik aus).')}
 const dPl=p=>p<DP.pl.length?DP.pl[p]:DP.per,dT=k=>DP.tiles.find(t=>t.k==k);

@@ -32,6 +32,7 @@
 #if WITH_CERBO
 #include "../cerbo.h"
 #endif
+#include "../level.h"
 #define POP_ON (WITH_CERBO || SAT_REMOTE)   // Bedienfenster MultiPlus/Ladegeraet
 #include "rd_client.h"
 #include "../fonts/fonts.h"
@@ -639,6 +640,31 @@ static void collect_raw(ItemList &s_items) {
     s_items.push_back(it);
   }
 #endif
+#if WITH_LEVEL
+  {   // Wasserwaage: was zu tun ist gross, darunter die Neigung; antippen = Vollbild
+    VictronInfo v;
+    if (level_get(LEVEL_KEY, v)) {
+      Item it;
+      it.key = "l:level";
+      it.name = v.name;
+      it.icon = ICON_HOUSE;
+      if (v.has) {
+        char b[80];
+        snprintf(b, sizeof(b), "%s%.1f°  ·  %s%.1f°", tr("längs "), v.lv_pitch, tr("quer "), v.lv_roll);
+#if UI_DECIMAL_COMMA
+        for (char *p = b; *p; p++)
+          if (*p == '.') *p = ',';
+#endif
+        it.value = v.note + "  ·  " + b;
+        it.accent = v.lv_state == 0 ? C_GREEN : v.lv_state == 1 ? C_AMBER : C_RED;
+      } else {
+        it.value = v.status;
+        it.accent = C_TEXT3;
+      }
+      s_items.push_back(it);
+    }
+  }
+#endif
   for (auto &t : truma_list()) {
 #if SAT_VICTRON_ONLY
     if (!t.has_reading) continue;   // keine leeren Kacheln
@@ -1150,6 +1176,222 @@ static void bat_open(const std::string &key) {
 }
 #endif
 
+#if WITH_LEVEL
+// ---------------------------------------------------------------- Wasserwaage (Vollbild)
+// Kachel "Wasserwaage" antippen: was zu tun ist (gross, in der Farbe des Zustands), Neigung, Draufsicht (Wohnwagen bzw.
+// Reisemobil, die anzuhebenden Raeder leuchten) und Libelle – wie die Seite der grossen Panels (ui/ui_levelpage.cpp),
+// drehbar ueber die Weboberflaeche (Wasserwaage -> Anzeige drehen). Antippen schliesst. Objekte nur, solange offen
+// (wenig RAM beim CYD); die Blase folgt 4x je Sekunde.
+static const char LEV_TILE[] = "l:level";
+static lv_obj_t *s_lev = nullptr, *s_lev_note = nullptr, *s_lev_deg = nullptr, *s_lev_bub = nullptr, *s_lev_jack = nullptr;
+static lv_obj_t *s_lev_wh[4] = {nullptr};
+static lv_timer_t *s_lev_tm = nullptr;
+static lv_point_t s_lev_dp[3];   // Deichsel (lv_line haelt nur den Zeiger)
+static uint8_t s_lev_rot = 0, s_lev_type = 0;
+static float s_lev_sc = 0.5f, s_lev_br = 30;
+static int s_lev_ox = 0, s_lev_oy = 0;   // linke obere Ecke der Draufsicht
+static void set_text(lv_obj_t *l, const std::string &s);
+
+static lv_color_t lev_col(uint8_t st) { return st == 0 ? C_GREEN : st == 1 ? C_AMBER : C_RED; }
+
+static std::string lev_deg(float d) {
+  char b[16];
+  snprintf(b, sizeof(b), "%.1f", fabsf(d));
+#if UI_DECIMAL_COMMA
+  for (char *p = b; *p; p++)
+    if (*p == '.') *p = ',';
+#endif
+  return std::string(fabsf(d) < 0.05f ? "" : d > 0 ? "+" : "-") + b + "°";
+}
+
+static void lev_close() {
+  if (!s_lev) return;
+  if (s_lev_tm) lv_timer_del(s_lev_tm);
+  s_lev_tm = nullptr;
+  lv_obj_del_async(s_lev);
+  s_lev = s_lev_note = s_lev_deg = s_lev_bub = s_lev_jack = nullptr;
+  for (auto &w : s_lev_wh) w = nullptr;
+}
+static void lev_close_cb(lv_event_t *) { lev_close(); }
+
+// Draufsicht wie am Panel ungedreht 380 x 210 Einheiten; gedreht um s_lev_rot x 90 Grad im Uhrzeigersinn
+static void lev_rot(float &x, float &y, float &w, float &h) {
+  float X = x, Y = y, Wd = w, Hd = h;
+  switch (s_lev_rot) {
+    case 1: x = 210 - Y - Hd; y = X; w = Hd; h = Wd; break;
+    case 2: x = 380 - X - Wd; y = 210 - Y - Hd; break;
+    case 3: x = Y; y = 380 - X - Wd; w = Hd; h = Wd; break;
+    default: break;
+  }
+}
+static int lev_px(float v) { return (int)lroundf(v * s_lev_sc); }
+static lv_obj_t *lev_box(lv_obj_t *par, int x, int y, int w, int h, int r, lv_color_t c) {
+  lv_obj_t *o = lv_obj_create(par);
+  lv_obj_remove_style_all(o);
+  lv_obj_set_pos(o, x, y);
+  lv_obj_set_size(o, w < 1 ? 1 : w, h < 1 ? 1 : h);
+  lv_obj_set_style_radius(o, r, 0);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(o, c, 0);
+  lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  return o;
+}
+static lv_obj_t *lev_tbox(float x, float y, float w, float h, int r, lv_color_t c) {   // Flaeche in der Draufsicht
+  lev_rot(x, y, w, h);
+  return lev_box(s_lev, s_lev_ox + lev_px(x), s_lev_oy + lev_px(y), lev_px(w), lev_px(h), r, c);
+}
+
+static void lev_sync() {
+  if (!s_lev) return;
+  VictronInfo v;
+  if (!level_get(LEVEL_KEY, v)) {   // Wasserwaage ausgeschaltet
+    lev_close();
+    return;
+  }
+  bool has = v.has;
+  lv_color_t sc = has ? lev_col(v.lv_state) : C_TEXT3;
+  set_text(s_lev_note, has ? v.note : v.status);
+  lv_obj_set_style_text_color(s_lev_note, has ? sc : C_TEXT2, 0);
+  set_text(s_lev_deg, has ? std::string(tr("längs ")) + lev_deg(v.lv_pitch) + "   ·   " + tr("quer ") + lev_deg(v.lv_roll)
+                          : std::string());
+  auto wheel = [&](int k, bool act, lv_color_t c) {
+    if (s_lev_wh[k]) lv_obj_set_style_bg_color(s_lev_wh[k], act ? c : C_TEXT3, 0);
+  };
+  if (s_lev_type == 0) {   // Wohnwagen: anzuhebende Seite, Stuetzrad
+    float sd = has ? v.lv_side : NAN, j = has ? v.lv_jack : NAN;
+    wheel(0, !isnan(sd) && sd >= 0.5f, sc);
+    wheel(1, !isnan(sd) && sd <= -0.5f, sc);
+    if (s_lev_jack) lv_obj_set_style_border_color(s_lev_jack, !isnan(j) && fabsf(j) >= 0.5f ? sc : C_TEXT3, 0);
+  } else {                 // Reisemobil: Raeder mit Keil (rot = hoeher als die Keile)
+    for (int k = 0; k < 4; k++) {
+      float cm = has ? v.lv_wheel[k] : NAN;
+      wheel(k, !isnan(cm) && cm >= 0.5f, cm > v.lv_ramp ? C_RED : C_AMBER);
+    }
+  }
+  int bx = 0, by = 0;
+  if (has) {
+    bx = (int)lroundf(fmaxf(-1.0f, fminf(1.0f, v.lv_roll / 3.0f)) * s_lev_br);
+    by = (int)lroundf(fmaxf(-1.0f, fminf(1.0f, v.lv_pitch / 3.0f)) * s_lev_br);
+    for (uint8_t i = 0; i < s_lev_rot; i++) {   // je 90 Grad im Uhrzeigersinn: (x, y) -> (-y, x)
+      int t = bx;
+      bx = -by;
+      by = t;
+    }
+  }
+  lv_obj_align(s_lev_bub, LV_ALIGN_CENTER, bx, by);
+  lv_obj_set_style_bg_color(s_lev_bub, sc, 0);
+}
+static void lev_tick(lv_timer_t *) { lev_sync(); }
+
+static void lev_open() {
+  if (s_lev) return;
+  LevelCfg cfg = level_cfg();
+  if (!cfg.on) return;
+  s_lev_rot = cfg.rot & 3;
+  s_lev_type = cfg.type;
+  s_lev = lv_obj_create(lv_scr_act());
+  lv_obj_remove_style_all(s_lev);
+  lv_obj_set_size(s_lev, W, H);
+  lv_obj_set_style_bg_opa(s_lev, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(s_lev, C_BG, 0);
+  lv_obj_clear_flag(s_lev, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(s_lev, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(s_lev, lev_close_cb, LV_EVENT_CLICKED, nullptr);
+  // Kopf: Hinweis (bis zwei Zeilen) und Neigung
+  const int lh = lv_font_get_line_height(&font_ui_20), lh2 = lv_font_get_line_height(&font_ui_16);
+  s_lev_note = lv_label_create(s_lev);
+  lv_obj_set_style_text_font(s_lev_note, &font_ui_20, 0);
+  lv_obj_set_style_text_align(s_lev_note, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_size(s_lev_note, W - 16, 2 * lh);
+  lv_label_set_long_mode(s_lev_note, LV_LABEL_LONG_DOT);
+  lv_label_set_text(s_lev_note, "");
+  lv_obj_set_pos(s_lev_note, 8, 4);
+  s_lev_deg = lv_label_create(s_lev);
+  lv_obj_set_style_text_font(s_lev_deg, &font_ui_16, 0);
+  lv_obj_set_style_text_color(s_lev_deg, C_TEXT2, 0);
+  lv_obj_set_style_text_align(s_lev_deg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_width(s_lev_deg, W - 16);
+  lv_label_set_text(s_lev_deg, "");
+  lv_obj_set_pos(s_lev_deg, 8, 4 + 2 * lh + 2);
+  // Darunter Draufsicht und Libelle nebeneinander; gedreht (90/270 Grad) steht die Draufsicht hochkant
+  const int ay = 4 + 2 * lh + 2 + lh2 + 6, ah = H - ay - 6, aw = W - 16, gap = 10, lib_min = 104;
+  const bool tall = s_lev_rot & 1;
+  const float TW = tall ? 210 : 380, TH = tall ? 380 : 210;
+  s_lev_sc = fminf((float)ah / TH, (float)(aw - gap - lib_min) / TW);
+  const int tw = lev_px(TW), th = lev_px(TH);
+  const int ld = std::min(ah, aw - gap - tw);   // Durchmesser der Libelle
+  const int x0 = 8 + (aw - (tw + gap + ld)) / 2;
+  s_lev_ox = x0;
+  s_lev_oy = ay + (ah - th) / 2;
+  lv_obj_t *fr = lev_box(s_lev, s_lev_ox, s_lev_oy, tw, th, 10, C_BG);
+  lv_obj_set_style_border_width(fr, 1, 0);
+  lv_obj_set_style_border_color(fr, C_LINE, 0);
+  const int r4 = std::max(2, lev_px(4));
+  if (s_lev_type == 0) {   // Wohnwagen: Deichsel mit Stuetzrad links (vorne), eine Achse
+    static const float P[3][2] = {{96, 75}, {40, 105}, {96, 135}};
+    for (int i = 0; i < 3; i++) {
+      float x = P[i][0], y = P[i][1], w = 0, h = 0;
+      lev_rot(x, y, w, h);
+      s_lev_dp[i].x = (lv_coord_t)(s_lev_ox + lev_px(x));
+      s_lev_dp[i].y = (lv_coord_t)(s_lev_oy + lev_px(y));
+    }
+    lv_obj_t *ln = lv_line_create(s_lev);
+    lv_line_set_points(ln, s_lev_dp, 3);
+    lv_obj_set_style_line_width(ln, std::max(2, lev_px(4)), 0);
+    lv_obj_set_style_line_color(ln, C_TEXT3, 0);
+    lv_obj_set_style_line_rounded(ln, true, 0);
+    lv_obj_clear_flag(ln, LV_OBJ_FLAG_CLICKABLE);
+    lev_tbox(96, 45, 270, 120, lev_px(18), C_FIELD);
+    s_lev_wh[0] = lev_tbox(212, 31, 50, 14, r4, C_TEXT3);    // rechts
+    s_lev_wh[1] = lev_tbox(212, 165, 50, 14, r4, C_TEXT3);   // links
+    s_lev_jack = lev_tbox(26, 91, 28, 28, LV_RADIUS_CIRCLE, C_FIELD);
+    lv_obj_set_style_border_width(s_lev_jack, std::max(2, lev_px(3)), 0);
+    lv_obj_set_style_border_color(s_lev_jack, C_TEXT3, 0);
+  } else {                 // Reisemobil: Fahrerhaus links (vorne), vier Raeder
+    lev_tbox(20, 45, 346, 120, lev_px(20), C_FIELD);
+    lev_tbox(20, 45, 70, 120, lev_px(20), lv_color_hex(0x2A3138));
+    static const float X[4] = {62, 62, 274, 274}, Y[4] = {31, 165, 31, 165};
+    for (int k = 0; k < 4; k++) s_lev_wh[k] = lev_tbox(X[k], Y[k], 54, 14, r4, C_TEXT3);
+  }
+  // Libelle: Ring bei 2 Grad, gruener Bereich in der Mitte, die Blase wandert zur hoeheren Seite
+  const float k = ld / 210.0f;
+  lv_obj_t *lib = lev_box(s_lev, x0 + tw + gap, ay + (ah - ld) / 2, ld, ld, LV_RADIUS_CIRCLE, C_BG);
+  lv_obj_set_style_border_width(lib, 2, 0);
+  lv_obj_set_style_border_color(lib, lv_color_hex(0x2E3740), 0);
+  auto mid = [&](int w, int h, int r, lv_color_t c) {
+    lv_obj_t *o = lev_box(lib, 0, 0, w, h, r, c);
+    lv_obj_center(o);
+    return o;
+  };
+  lv_obj_t *r1 = mid((int)(88 * k), (int)(88 * k), LV_RADIUS_CIRCLE, C_BG);
+  lv_obj_set_style_border_width(r1, 1, 0);
+  lv_obj_set_style_border_color(r1, C_LINE, 0);
+  mid((int)(180 * k), 1, 0, C_LINE);
+  mid(1, (int)(180 * k), 0, C_LINE);
+  lv_obj_t *gz = mid(std::max(12, (int)(32 * k)), std::max(12, (int)(32 * k)), LV_RADIUS_CIRCLE, C_BG);
+  lv_obj_set_style_bg_opa(gz, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(gz, 2, 0);
+  lv_obj_set_style_border_color(gz, C_GREEN, 0);
+  // Beschriftung Front/Heck an der Seite, wohin die Libelle gedreht ist (oben, rechts, unten, links)
+  static const lv_align_t AL[4] = {LV_ALIGN_TOP_MID, LV_ALIGN_RIGHT_MID, LV_ALIGN_BOTTOM_MID, LV_ALIGN_LEFT_MID};
+  static const int8_t DX[4] = {0, -1, 0, 1}, DY[4] = {1, 0, -1, 0};
+  for (int i = 0; i < 2; i++) {
+    uint8_t side = (s_lev_rot + 2 * i) & 3;
+    lv_obj_t *l = lv_label_create(lib);
+    lv_obj_set_style_text_font(l, &font_ui_16, 0);
+    lv_obj_set_style_text_color(l, C_TEXT3, 0);
+    lv_label_set_text(l, i ? "Heck" : s_lev_type == 0 ? "Deichsel" : "Front");
+    lv_obj_align(l, AL[side], DX[side] * 6, DY[side] * 4);
+  }
+  s_lev_br = 66 * k;
+  int bs = std::max(12, (int)(26 * k));
+  s_lev_bub = mid(bs, bs, LV_RADIUS_CIRCLE, C_TEXT3);
+  lev_sync();
+  s_lev_tm = lv_timer_create(lev_tick, 250, nullptr);
+}
+#endif
+
 #if SAT_REMOTE
 // ---------------------------------------------------------------- Dimm-Fenster (Zusatzdisplay, Licht vom Hauptpanel)
 // Kachel lange druecken: Helligkeit; zur Seite wischen: Farbrad (wenn die Lampe Farbe kann) und Farbtemperatur.
@@ -1339,6 +1581,12 @@ static void tile_long_cb(lv_event_t *e) {
     return;
   }
 #endif
+#if WITH_LEVEL
+  if (s_items[k].key == LEV_TILE) {
+    lev_open();
+    return;
+  }
+#endif
 #if POP_ON
   if (!s_items[k].ctl.empty()) {
 #if SAT_REMOTE
@@ -1401,6 +1649,12 @@ static void tile_cb(lv_event_t *e) {
     return;
   }
 #endif
+#if WITH_LEVEL
+  if (k < s_items.size() && s_items[k].key == LEV_TILE) {   // Wasserwaage: antippen = Vollbild
+    if (millis() - s_gesture_ms > 800) lev_open();
+    return;
+  }
+#endif
   // Akku- und MultiPlus-Kacheln: nur lange druecken (tile_long_cb)
   if (k < s_items.size() && s_items[k].sw >= 0 && switch_hold_ok()) {
 #if !SAT_VICTRON_ONLY
@@ -1417,6 +1671,9 @@ static void gesture_cb(lv_event_t *) {
   if (s_info) return;
 #if WITH_BMS
   if (s_bat) return;
+#endif
+#if WITH_LEVEL
+  if (s_lev) return;
 #endif
 #if SAT_REMOTE
   if (s_dp) return;

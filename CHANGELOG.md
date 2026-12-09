@@ -2,6 +2,17 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.34 – 2026-12-09
+
+CYD 2,8" mit Firmware 0.2.34 (Stand Simple Open Camper 0.2.34). Das Waveshare 7" bleibt auf 0.2.11.
+
+**Neu**
+- 📐 **Wasserwaage** *(Beta, ungetestet)*: Sensor **MPU-6050 am Stecker CN1** (3,3 V, GND, GPIO 27 = SDA, GPIO 22 = SCL)
+  oder **Ruuvi Tag** per Bluetooth. Kachel mit dem, was zu tun ist (Wohnwagen: Seite und Stützrad in cm, Reisemobil:
+  Keilhöhe je Rad), antippen = Vollbild mit Draufsicht und Libelle, drehbar um 0°/90°/180°/270° für ein quer
+  eingebautes Display. Einrichten in der Weboberfläche: Fahrzeugmaße, Nullpunkt, Assistent für die Einbaulage.
+  Ab Werk aus. Ausnahme von „keine neuen Funktionen fürs CYD“ (Wunsch des Projekts).
+
 ## 0.2.33 – 2026-12-08
 
 CYD 2,8" mit Firmware 0.2.33 (gleicher Stand wie Simple Open Camper). Das Waveshare 7" bleibt auf 0.2.11.

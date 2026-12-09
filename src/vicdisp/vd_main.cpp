@@ -30,6 +30,8 @@
 #include "../gx_find.h"
 #include "../bms.h"
 #include "../shelly_ble.h"
+#include "../level.h"
+#include "../level_mpu.h"
 
 #include "../soc_version.h"
 #include "../dbglog.h"
@@ -271,6 +273,9 @@ bool body(JsonDocument &d) {
   return true;
 }
 
+#if WITH_LEVEL
+static void level_json(JsonObject o);
+#endif
 void h_state() {
   JsonDocument d;
   d["id"] = s_id;
@@ -281,6 +286,9 @@ void h_state() {
   d["uptime"] = millis() / 1000;
   d["heap"] = ESP.getFreeHeap();
   sat_display_light(d["light"].to<JsonObject>());
+#if WITH_LEVEL
+  level_json(d["level"].to<JsonObject>());
+#endif
   JsonObject w = d["wifi"].to<JsonObject>();
   w["ssid"] = s_cfg.ssid;
   w["connected"] = WiFi.isConnected();
@@ -572,6 +580,81 @@ void h_state() {
 }
 
 // GX einstellen: {"key":"cerbo:grid","limit":16} | {"key":"cerbo:grid","mode":3}
+#if WITH_LEVEL
+// Wasserwaage (Beta): Einstellungen, Sensoren (MPU-6050 an CN1, Ruuvi Tag), aktueller Stand, Assistent
+static void level_json(JsonObject o) {
+  LevelCfg c = level_cfg();
+  o["on"] = c.on;
+  o["src"] = c.src;
+  o["type"] = c.type;
+  o["yaw"] = roundf(c.yaw * 10) / 10;
+  o["mirror"] = c.mirror;
+  o["track"] = c.track_cm;
+  o["hitch"] = c.hitch_cm;
+  o["wb"] = c.wb_cm;
+  o["ramp"] = c.ramp_cm;
+  o["tol"] = c.tol;
+  o["rot"] = c.rot;
+  JsonArray sa = o["sources"].to<JsonArray>();
+  for (auto &x : level_sources()) {
+    JsonObject s = sa.add<JsonObject>();
+    s["key"] = x.key;
+    s["name"] = x.name;
+  }
+  JsonObject n = o["now"].to<JsonObject>();
+  VictronInfo v;
+  if (level_get(LEVEL_KEY, v)) {
+    n["has"] = v.has;
+    n["status"] = v.has ? std::string() : v.status;
+    if (v.has) {
+      n["pitch"] = roundf(v.lv_pitch * 10) / 10;
+      n["roll"] = roundf(v.lv_roll * 10) / 10;
+      n["note"] = v.note;
+      n["state"] = v.lv_state;
+    }
+  }
+  n["wiz"] = level_wizard_step();
+}
+
+// {"on","src","type","yaw","mirror","track","hitch","wb","ramp","tol","rot"} | {"zero":true} | {"wiz":"start|front|right|done|cancel"}
+void h_level() {
+  JsonDocument d;
+  if (!body(d)) return;
+  JsonDocument r;
+  r["ok"] = true;
+  if (d["zero"] | false) {
+    std::string err = level_zero();
+    if (!err.empty()) {
+      JsonDocument e;
+      e["error"] = err;
+      String s;
+      serializeJson(e, s);
+      s_srv.send(409, "application/json", s);
+      return;
+    }
+  } else if (d["wiz"].is<const char *>()) {
+    bool ok = false;
+    r["msg"] = level_wizard(d["wiz"] | "", ok);
+    r["ok"] = ok;
+  } else {
+    LevelCfg c = level_cfg();
+    if (d["on"].is<bool>()) c.on = d["on"];
+    if (d["src"].is<const char *>()) c.src = d["src"] | "";
+    if (d["type"].is<int>()) c.type = (int)d["type"] ? 1 : 0;
+    if (!d["yaw"].isNull()) c.yaw = d["yaw"] | 0.0f;
+    if (d["mirror"].is<bool>()) c.mirror = d["mirror"];
+    if (!d["track"].isNull()) c.track_cm = d["track"] | c.track_cm;
+    if (!d["hitch"].isNull()) c.hitch_cm = d["hitch"] | c.hitch_cm;
+    if (!d["wb"].isNull()) c.wb_cm = d["wb"] | c.wb_cm;
+    if (!d["ramp"].isNull()) c.ramp_cm = d["ramp"] | c.ramp_cm;
+    if (!d["tol"].isNull()) c.tol = d["tol"] | c.tol;
+    if (!d["rot"].isNull()) c.rot = (uint8_t)((d["rot"] | 0) & 3);
+    level_set_cfg(c);
+  }
+  send_json(r);
+}
+#endif
+
 void h_cerbo() {
   JsonDocument d;
   if (!body(d)) return;
@@ -869,6 +952,9 @@ void web_begin() {
   s_srv.on("/api/bms", HTTP_POST, devsetup::guard(h_bms));
 #endif
   s_srv.on("/api/cerbo", HTTP_POST, devsetup::guard(h_cerbo));
+#if WITH_LEVEL
+  s_srv.on("/api/level", HTTP_POST, devsetup::guard(h_level));
+#endif
   s_srv.on("/api/display", HTTP_GET, devsetup::guard(h_display_get));
   s_srv.on("/api/display", HTTP_POST, devsetup::guard(h_display_set));
   s_srv.on("/api/reboot", HTTP_POST, devsetup::guard([] {
@@ -920,6 +1006,7 @@ void setup() {
   mopeka_begin();    // Mopeka-Tanksensoren (Werbepakete, laeuft ueber den Bluetooth-Verteiler truma.cpp)
   tpms_begin();      // Reifendruck (nur mit WITH_TPMS, sonst leer)
   bms_begin();       // Akkus mit BMS (Super B …): gespeicherte Geraete, Verbindung macht der Bluetooth-Task
+  level_begin();     // Wasserwaage (ab Werk aus; Sensor MPU-6050 an CN1 oder Ruuvi Tag)
   shb_begin();       // Shelly per Bluetooth (ab Werk aus): gespeicherte Geraete, Verbindung macht der Bluetooth-Task
   truma_begin();     // Bluetooth-Task: Truma LevelControl + Victron + Akkus, startet den Funk erst bei Bedarf
   sat_display_begin();
@@ -937,6 +1024,7 @@ void loop() {
   cerbo_find();
   s_srv.handleClient();
   sat_display_loop();
+  level_mpu_loop();   // liest nur, wenn die Wasserwaage an ist und der MPU-6050 gewaehlt ist
   led_loop();
   delay(2);
 }
