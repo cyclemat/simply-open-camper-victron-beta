@@ -1,40 +1,124 @@
-name: Build
+name: Firmware bauen
 
+# Baut die vier CYD-Firmwares (Deutsch/Englisch, je ILI9341/ST7789) parallel, fuegt jede mit dem Updater zur
+# Komplettdatei zusammen und legt sie in release/ bzw. release/ota/ ab (Commit). Der Web-Flasher nimmt sie von dort.
+# Startet nur per Hand (Actions -> Firmware bauen -> Run workflow, oder: gh workflow run build.yml).
+# Versionsnummer, Manifeste und README kommen weiter aus dem Export (tools/export_victron.py im Hauptprojekt).
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md']
   workflow_dispatch:
+    inputs:
+      vorher:
+        description: 'Bisherige CYD-Dateien nach release/vorher/ schieben (bei neuer Version: ja)'
+        type: boolean
+        default: true
+      ablegen:
+        description: 'Fertige Dateien nach release/ committen (nein = nur zum Herunterladen)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firmware
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        env: [cyd-victron, cyd-victron-en, cyd-victron-st7789, cyd-victron-en-st7789]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      # Die pioarduino-Plattform installiert sonst "pioarduino>=6.2.0" = 6.2.0.post1, das als Vorabversion gilt und
+      # den Bau abbricht ("IncompatiblePlatform"). Deshalb die Umgebung selbst anlegen, feste Version 6.2.0 wie lokal.
       - name: PlatformIO installieren
-        run: pip install "platformio==6.2.0"
+        run: |
+          python -m venv ~/.platformio/penv
+          ~/.platformio/penv/bin/pip install "platformio==6.2.0" "pioarduino==6.2.0"
+          echo "$HOME/.platformio/penv/bin" >> "$GITHUB_PATH"
       - name: Cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
+          # penv nicht cachen (kaeme sonst mit 6.2.0.post1 zurueck); Pakete liegen in .pio/packages (packages_dir)
           path: |
-            ~/.platformio
+            ~/.platformio/platforms
+            ~/.platformio/.cache
             .pio
-          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          key: cyd-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}-${{ github.sha }}
+          restore-keys: |
+            cyd-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}-
+            cyd-${{ matrix.env }}-
       - name: Bauen
-        run: pio run -e cyd-victron -e cyd-victron-en -e cyd-victron-st7789 -e cyd-victron-en-st7789
-      - name: Firmware ablegen
-        uses: actions/upload-artifact@v4
+        run: pio run -e ${{ matrix.env }}
+      - uses: actions/upload-artifact@v6
         with:
-          name: victron-display-firmware
+          name: fw-${{ matrix.env }}
           path: |
-            .pio/build/cyd-victron/firmware.bin
-            .pio/build/cyd-victron/firmware.factory.bin
-            .pio/build/cyd-victron-en/firmware.bin
-            .pio/build/cyd-victron-en/firmware.factory.bin
-            .pio/build/cyd-victron-st7789/firmware.bin
-            .pio/build/cyd-victron-st7789/firmware.factory.bin
-            .pio/build/cyd-victron-en-st7789/firmware.bin
-            .pio/build/cyd-victron-en-st7789/firmware.factory.bin
+            .pio/build/${{ matrix.env }}/firmware.bin
+            .pio/build/${{ matrix.env }}/firmware.factory.bin
+          retention-days: 3
+
+  ablegen:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: esptool installieren
+        run: pip install "esptool>=5"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: fw-*
+          path: dl
+      - name: Zusammenfuegen
+        run: |
+          set -e
+          ver=$(grep -o '"[0-9][0-9.]*"' src/soc_version.h | head -1 | tr -d '"')
+          echo "Version $ver"
+          echo "VER=$ver" >> "$GITHUB_ENV"
+          if [ "${{ inputs.vorher }}" = "true" ]; then
+            mkdir -p release/vorher/ota
+            for n in victron-display-cyd victron-display-cyd-en; do
+              cp release/$n.bin release/vorher/$n.bin
+              cp release/ota/$n.bin release/vorher/ota/$n.bin
+            done
+          fi
+          for p in "cyd-victron victron-display-cyd" "cyd-victron-en victron-display-cyd-en" \
+                   "cyd-victron-st7789 victron-display-cyd-st7789" "cyd-victron-en-st7789 victron-display-cyd-en-st7789"; do
+            set -- $p
+            grep -aq "$ver" dl/fw-$1/firmware.bin || { echo "::error::$1 enthaelt Version $ver nicht"; exit 1; }
+            cp dl/fw-$1/firmware.bin release/ota/$2.bin
+            python -m esptool --chip esp32 merge-bin -o release/$2.bin \
+              0x0 dl/fw-$1/firmware.factory.bin 0x2F0000 release/ota/updater-esp32.bin
+            echo "| $2 | $(stat -c %s release/$2.bin) | $(stat -c %s release/ota/$2.bin) |" >> sizes.txt
+          done
+          {
+            echo "### Firmware $ver"
+            echo "| Datei | Komplett (Bytes) | Update (Bytes) |"
+            echo "|---|---|---|"
+            cat sizes.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: victron-display-firmware-${{ env.VER }}
+          path: |
+            release/victron-display-cyd*.bin
+            release/ota/victron-display-cyd*.bin
+      - name: Committen
+        if: inputs.ablegen
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release
+          if git diff --cached --quiet; then echo "Nichts geaendert"; exit 0; fi
+          git commit -m "Firmware $VER (CYD) von GitHub gebaut"
+          git pull --rebase
+          git push
