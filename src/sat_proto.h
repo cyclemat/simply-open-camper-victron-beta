@@ -28,6 +28,7 @@
 #include <ArduinoJson.h>
 #include <math.h>
 #include <string>
+#include <vector>
 #include "truma.h"
 #include "mopeka.h"
 #include "victron.h"
@@ -116,8 +117,34 @@ struct SatPoint {
   std::string status;
   // nur im Panel
   bool confirm_off = false;   // Schalter: Ausschalten nur nach Rueckfrage (z. B. 12-V-Hauptschalter E-Block)
+  uint8_t ctl = 0;            // Bedienart fremder Geraete (SPC_*, MQTT): 0 = wie die Art
   std::string key, sat;
 };
+
+// Bedienart fremder Geraete (MQTT-Discovery, Tasmota, Zigbee2MQTT). Art des Punkts: Knopf, Rollo, Klima, Luefter,
+// Schloss = Schalter (an = offen/heizt/laeuft/verriegelt); Zahl, Auswahl, Text = Messwert. Einstellen siehe PointCtl.
+enum SatPointCtl : uint8_t {
+  SPC_NONE = 0, SPC_BUTTON = 1, SPC_NUMBER = 2, SPC_SELECT = 3, SPC_TEXT = 4, SPC_COVER = 5, SPC_CLIMATE = 6,
+  SPC_FAN = 7, SPC_LOCK = 8
+};
+// Einstellbares eines Punkts (panelsat_point_ctl) – nur im Panel
+struct PointCtl {
+  uint8_t ctl = SPC_NONE;
+  bool settable = false;         // Zahl/Auswahl/Text: veraenderbar (sonst nur Anzeige)
+  bool on = false;
+  float value = NAN;             // Zahl bzw. Klima: Ist-Temperatur/-Feuchte
+  float target = NAN;            // Klima: Sollwert
+  float vmin = 0, vmax = 100, step = 1;   // Zahl bzw. Sollwert; Text: Laenge
+  std::string unit;
+  std::string text;              // Auswahl/Text: aktueller Inhalt; Klima/Luefter: Betriebsart
+  std::vector<std::string> opts; // Auswahl; Klima: Betriebsarten; Luefter: Voreinstellungen
+  int pos = -1;                  // Rollo-Position bzw. Luefter 0..100 %, -1 = keine
+  int8_t moving = 0;             // Rollo: 1 oeffnet, -1 schliesst
+  bool has_pos = false, has_stop = false, has_target = false, has_mode = false, has_power = false;
+  std::string action;            // Klima: was es gerade tut (heating, idle …)
+};
+// Befehle an einen Punkt (panelsat_point_set): 'o' auf, 'c' zu, 's' stopp, 'p' Position/Prozent, 't' Sollwert,
+// 'm' Betriebsart/Voreinstellung, 'v' Zahl/Auswahl/Text, 'k' Knopf druecken
 
 std::string sat_point_id(SatPointKind k, uint8_t idx);
 bool sat_point_parse(const std::string &id, SatPointKind &k, uint8_t &idx);

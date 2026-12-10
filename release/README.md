@@ -1,7 +1,7 @@
-# Fertige Firmware – Simple Open Camper Victron Edition (CYD 2,8" und Waveshare 7") – CYD Version 0.2.34, Waveshare 7" Version 0.2.11
+# Fertige Firmware – Simple Open Camper Victron Edition (CYD 2,8" und Waveshare 7") – CYD Version 0.2.35, Waveshare 7" Version 0.2.11
 
 Am einfachsten über den [⚡ Web-Flasher](https://cyclemat.github.io/simply-open-camper-victron-beta/). Die vorige Fassung
-liegt in [`vorher/`](vorher/) (CYD 0.2.33, Waveshare 7" 0.2.10).
+liegt in [`vorher/`](vorher/) (CYD 0.2.34, Waveshare 7" 0.2.10).
 
 | Datei | Wofuer |
 |---|---|
@@ -16,6 +16,9 @@ liegt in [`vorher/`](vorher/) (CYD 0.2.33, Waveshare 7" 0.2.10).
 | [ota/updater-esp32.bin](ota/updater-esp32.bin) | nur der kleine Updater (Adresse 0x2F0000), normalerweise nicht noetig |
 | [victron-display-ws7.bin](victron-display-ws7.bin) | **Waveshare 7"** (ESP32-S3), erstes Aufspielen per USB: komplett – `esptool.py --chip esp32s3 write_flash 0x0 victron-display-ws7.bin` (nur Deutsch) – **loescht die Einstellungen** |
 | [ota/victron-display-ws7.bin](ota/victron-display-ws7.bin) | **Waveshare 7"**: Update im Browser-Editor des Displays (Einstellungen → Info → Firmware aktualisieren) |
+
+Neu in 0.2.35 (CYD, Beta): Die Libelle im Vollbild liegt wie das Fahrzeug daneben (Deichsel bzw. Fahrerhaus
+links, Heck rechts), auch gedreht. Stand von Simple Open Camper 0.2.35.
 
 Neu in 0.2.34 (CYD, Beta, ungetestet): Wasserwaage mit MPU-6050 am Stecker CN1 (GPIO 27 = SDA, GPIO 22 = SCL)
 oder Ruuvi Tag – Kachel, Vollbild mit Draufsicht und Libelle (drehbar), Einrichtung in der Weboberfläche.

@@ -1273,7 +1273,8 @@ static void lev_sync() {
   if (has) {
     bx = (int)lroundf(fmaxf(-1.0f, fminf(1.0f, v.lv_roll / 3.0f)) * s_lev_br);
     by = (int)lroundf(fmaxf(-1.0f, fminf(1.0f, v.lv_pitch / 3.0f)) * s_lev_br);
-    for (uint8_t i = 0; i < s_lev_rot; i++) {   // je 90 Grad im Uhrzeigersinn: (x, y) -> (-y, x)
+    // Libelle liegt wie die Draufsicht (ungedreht Front links = 270 Grad gegen "Front oben"), dazu die Drehung
+    for (uint8_t i = 0; i < ((s_lev_rot + 3) & 3); i++) {   // je 90 Grad im Uhrzeigersinn: (x, y) -> (-y, x)
       int t = bx;
       bx = -by;
       by = t;
@@ -1373,11 +1374,12 @@ static void lev_open() {
   lv_obj_set_style_bg_opa(gz, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(gz, 2, 0);
   lv_obj_set_style_border_color(gz, C_GREEN, 0);
-  // Beschriftung Front/Heck an der Seite, wohin die Libelle gedreht ist (oben, rechts, unten, links)
+  // Beschriftung Front/Heck an der Seite, wo die Front in der Draufsicht liegt (oben, rechts, unten, links);
+  // links/rechts etwas ueber der Mittellinie
   static const lv_align_t AL[4] = {LV_ALIGN_TOP_MID, LV_ALIGN_RIGHT_MID, LV_ALIGN_BOTTOM_MID, LV_ALIGN_LEFT_MID};
-  static const int8_t DX[4] = {0, -1, 0, 1}, DY[4] = {1, 0, -1, 0};
+  static const int8_t DX[4] = {0, -1, 0, 1}, DY[4] = {1, -3, -1, -3};
   for (int i = 0; i < 2; i++) {
-    uint8_t side = (s_lev_rot + 2 * i) & 3;
+    uint8_t side = (s_lev_rot + 3 + 2 * i) & 3;   // ungedreht Front links wie in der Draufsicht
     lv_obj_t *l = lv_label_create(lib);
     lv_obj_set_style_text_font(l, &font_ui_16, 0);
     lv_obj_set_style_text_color(l, C_TEXT3, 0);

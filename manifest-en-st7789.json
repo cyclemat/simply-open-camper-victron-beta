@@ -1,6 +1,6 @@
 {
   "name": "Simple Open Camper – Victron Edition (CYD 2.8\" with ST7789, English)",
-  "version": "0.2.34",
+  "version": "0.2.35",
   "new_install_prompt_erase": true,
   "builds": [
     {

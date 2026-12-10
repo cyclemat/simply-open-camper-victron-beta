@@ -2,6 +2,14 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.35 – 2026-12-10
+
+CYD 2,8" mit Firmware 0.2.35 (Stand Simple Open Camper 0.2.35). Das Waveshare 7" bleibt auf 0.2.11.
+
+**Verbessert**
+- 📐 **Wasserwaage:** Die Libelle im Vollbild liegt jetzt wie das Fahrzeug daneben – Deichsel bzw. Fahrerhaus links,
+  Heck rechts (bisher oben/unten), auch gedreht.
+
 ## 0.2.34 – 2026-12-09
 
 CYD 2,8" mit Firmware 0.2.34 (Stand Simple Open Camper 0.2.34). Das Waveshare 7" bleibt auf 0.2.11.

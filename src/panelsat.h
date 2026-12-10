@@ -69,6 +69,10 @@ bool panelsat_light(const std::string &key, int hue, int sat, int ct, std::strin
 // Farblicht als Lampe (ControlView) fuer Lampenfenster und Zusatzdisplays; false = kein Farblicht
 struct ControlView;
 bool panelsat_ctl_get(const std::string &key, ControlView &out);
+// Einstellbares fremder Geraete (SatPoint.ctl: Rollo, Klima, Luefter, Schloss, Zahl, Auswahl, Text, Knopf – aus MQTT)
+bool panelsat_point_ctl(const std::string &key, PointCtl &out);
+// Befehl dazu (what siehe PointCtl in sat_proto.h; value als Text, Zahlen mit Punkt)
+bool panelsat_point_set(const std::string &key, char what, const std::string &value, std::string *err = nullptr);
 
 // Geraete aus dem Akku-Modul und Heizungen an Satelliten – erscheinen wie eigene Geraete des Panels:
 // Akku-Modul unter "bms:<mac>" (bms_list/bms_get mischen sie ein), Heizungen unter "trumaheat:sat/<Satellit>/<art>"

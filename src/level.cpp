@@ -17,6 +17,17 @@
 #else
 #define LEVEL_SATS 0
 #endif
+// Panels: MPU-6050 als "Sensor am Kabel" (wsens / sat_sens.cpp) – am P4 ueber den I2C-Stecker, sonst eigene Pins.
+// Das Victron-CYD liest seinen MPU-6050 selbst (level_mpu.cpp, WITH_LEVEL_MPU).
+#if !PANEL_SATELLITE && !WITH_LEVEL_MPU
+#include "wsens.h"
+#if WITH_WSENS
+#define LEVEL_WSENS_MPU 1
+#endif
+#endif
+#ifndef LEVEL_WSENS_MPU
+#define LEVEL_WSENS_MPU 0
+#endif
 
 namespace {
 std::mutex s_mtx;
@@ -117,6 +128,8 @@ std::vector<LevelSource> level_sources() {
   std::vector<LevelSource> r;
 #if WITH_LEVEL_MPU
   r.push_back({LEVEL_MPU_KEY, tr("MPU-6050 am Stecker CN1")});
+#elif LEVEL_WSENS_MPU
+  r.push_back({LEVEL_MPU_KEY, tr("MPU-6050 (Sensoren am Kabel)")});
 #endif
 #if LEVEL_SATS
   std::vector<SatNode> nodes = panelsat_nodes();
@@ -143,10 +156,14 @@ std::vector<LevelSource> level_sources() {
 static bool read_src(const LevelCfg &c, bool &is_vec, float *val, int32_t *age_s) {
   is_vec = false;
   if (c.src.empty()) return false;
-#if WITH_LEVEL_MPU
+#if WITH_LEVEL_MPU || LEVEL_WSENS_MPU
   if (c.src == LEVEL_MPU_KEY) {   // MPU-6050 am Geraet: Beschleunigung wie beim Ruuvi
     float g[3];
+#if WITH_LEVEL_MPU
     if (!level_mpu_get(g, age_s)) return false;
+#else
+    if (!sat_sens_accel(g, age_s)) return false;
+#endif
     float n = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
     if (n < 0.5f || n > 1.5f) return false;   // gerade bewegt oder Unsinn
     for (int k = 0; k < 3; k++) val[k] = g[k] / n;
@@ -345,6 +362,11 @@ bool level_get(const std::string &key, VictronInfo &v) {
     v.status = tr("Sensor liefert keine Neigung.");
 #if WITH_LEVEL_MPU
     if (c.src == LEVEL_MPU_KEY && *level_mpu_status()) v.status = level_mpu_status();
+#elif LEVEL_WSENS_MPU
+    if (c.src == LEVEL_MPU_KEY)
+      v.status = sat_sens_has_accel()
+                     ? tr("MPU-6050 antwortet nicht – Anschluss prüfen (Einstellungen → Sensoren → Sensoren am Kabel).")
+                     : tr("Erst in den Einstellungen unter Sensoren → Sensoren am Kabel einen MPU-6050 anlegen.");
 #endif
     return true;
   }
