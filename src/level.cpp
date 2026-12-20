@@ -365,8 +365,8 @@ bool level_get(const std::string &key, VictronInfo &v) {
 #elif LEVEL_WSENS_MPU
     if (c.src == LEVEL_MPU_KEY)
       v.status = sat_sens_has_accel()
-                     ? tr("MPU-6050 antwortet nicht – Anschluss prüfen (Einstellungen → Sensoren → Sensoren am Kabel).")
-                     : tr("Erst in den Einstellungen unter Sensoren → Sensoren am Kabel einen MPU-6050 anlegen.");
+                     ? tr("MPU-6050 antwortet nicht – Anschluss prüfen (Einstellungen > Sensoren > Sensoren am Kabel).")
+                     : tr("Erst in den Einstellungen unter Sensoren > Sensoren am Kabel einen MPU-6050 anlegen.");
 #endif
     return true;
   }

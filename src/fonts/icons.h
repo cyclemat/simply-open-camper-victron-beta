@@ -83,6 +83,13 @@
 #define ICON_FLASHLIGHT "\xEE\x81\x8E"
 #define ICON_SOLAR "\xEE\x81\x8F"
 #define ICON_SNOWFLAKE "\xEE\x81\x90"
+#define ICON_CLOUD "\xEE\x81\x91"
+#define ICON_CLOUD_SUN "\xEE\x81\x92"
+#define ICON_CLOUD_MOON "\xEE\x81\x93"
+#define ICON_CLOUD_RAIN "\xEE\x81\x94"
+#define ICON_CLOUD_SNOW "\xEE\x81\x95"
+#define ICON_CLOUD_BOLT "\xEE\x81\x96"
+#define ICON_CLOUD_FOG "\xEE\x81\x97"
 
 struct IconEntry { const char *id; const char *utf8; };
 static const IconEntry ICON_TABLE[] = {
@@ -166,10 +173,17 @@ static const IconEntry ICON_TABLE[] = {
     {"fish", ICON_FISH},
     {"flashlight", ICON_FLASHLIGHT},
     {"solar", ICON_SOLAR},
-    {"snowflake", ICON_SNOWFLAKE}
+    {"snowflake", ICON_SNOWFLAKE},
+    {"cloud", ICON_CLOUD},
+    {"cloud_sun", ICON_CLOUD_SUN},
+    {"cloud_moon", ICON_CLOUD_MOON},
+    {"cloud_rain", ICON_CLOUD_RAIN},
+    {"cloud_snow", ICON_CLOUD_SNOW},
+    {"cloud_bolt", ICON_CLOUD_BOLT},
+    {"cloud_fog", ICON_CLOUD_FOG}
 };
-static const int ICON_TABLE_LEN = 81;
-static const int TILE_ICON_COUNT = 48;
+static const int ICON_TABLE_LEN = 88;
+static const int TILE_ICON_COUNT = 55;
 
 // Liefert das UTF-8-Zeichen eines Icons anhand seiner ID (z. B. "bulb"); Fallback: Gluehbirne
 static inline const char *icon_utf8(const char *id) {

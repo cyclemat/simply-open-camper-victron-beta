@@ -115,8 +115,17 @@ struct SatPoint {
   uint32_t nonce = 0;        // Schalter: aktuelle Befehls-Nonce (UDP/Bluetooth)
   int32_t age_s = -1;
   std::string status;
+  // Gasflaschen-Waage (HX711, Wert-Punkte der Zusatzsensoren): Fuellmenge, Leergewicht, Gewicht auf der Waage (kg).
+  // sc_kind 2 = Durchflusszaehler (Tank- und Wert-Punkte): sc_cap = Tankgroesse l (0 = kein Tank), sc_kg = Inhalt l,
+  // sc_tare = Impulse je Liter, sc_tot = Verbrauch gesamt l, sc_day/sc_yday = Verbrauch heute/gestern l,
+  // sc_rate = Durchfluss l/min. sc_kind 0/1 = Gasflaschen-Waage (aeltere Satelliten: 0).
+  // sc_cap NAN = keine Waage. Nur MQTT/UDP/RS485 (nicht im Bluetooth-Paket). Panel: Fenster "Flasche gewechselt".
+  float sc_cap = NAN, sc_tare = NAN, sc_kg = NAN, sc_tot = NAN, sc_day = NAN, sc_yday = NAN, sc_rate = NAN;
+  bool sc_cal = false;
+  uint8_t sc_kind = 0;
   // nur im Panel
   bool confirm_off = false;   // Schalter: Ausschalten nur nach Rueckfrage (z. B. 12-V-Hauptschalter E-Block)
+  bool pin_off = false;       // Schalter: Ausschalten am Panel nur mit Code (Ziffernblock, Wegfahr-Alarm)
   uint8_t ctl = 0;            // Bedienart fremder Geraete (SPC_*, MQTT): 0 = wie die Art
   std::string key, sat;
 };
@@ -250,6 +259,12 @@ void sat_from_json(JsonObjectConst o, TrumaHeatInfo &h);   // mode_names zeigen 
 //   {"dev":"heat","id":<art>,"op":"water","v":<TrumaWater>}                  Boiler
 //   {"dev":"heat","id":<art>,"op":"vent","v":<stufe>}                        Lueften (0 = aus)
 //   {"dev":"heat","id":<art>,"op":"energy","e":<TrumaEnergy>,"p":<watt>}     Energieart / Elektrostufe
+//   {"dev":"sens","id":"analog<n>","op":"bottle","cap":11,"tare":-1,"full":true}  Gasflaschen-Waage (HX711):
+//        Flaschengroesse; full = neue volle Flasche (Leergewicht messen), sonst tare (kg, -1 = behalten)
+//   {"dev":"bms","id":<mac>,"op":"aqua","how":"fill"|"add"|"setl"|"size"|"low","v":<liter>}  AquaMeter
+//   {"dev":"sens","id":"tank<n>"|"analog<n>","op":"water","how":<wie>,"l":<wert>}  Durchflusszaehler/Wassertank:
+//        fill = Tank voll, add = l nachgefuellt, setl = Inhalt l, size = Tankgroesse l (0 = aus), reset = Verbrauch
+//        auf 0, ppl = Impulse je Liter
 // Wege: MQTT <base>/<id>/cmd, RS485 {"to":..,"cmd":{..}} (mit Quittung), UDP verschluesselt (sat_cmd_seal_json, mit der
 // Befehls-Nonce des Satelliten aus "info" bzw. den Schaltern – ein mitgeschnittenes Paket wirkt nicht noch einmal).
 // Neue Geraete-Module bekommen nur ein neues "dev" bzw. "op" – Paketformat und Wege bleiben gleich.

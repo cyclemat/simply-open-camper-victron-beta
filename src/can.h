@@ -60,3 +60,12 @@ void can_unsubscribe(int handle);
 void can_monitor(bool on);                     // Mitschnitt der letzten 16 Nachrichten an/aus (Diagnose)
 std::vector<CanFrame> can_recent();
 std::string can_frame_text(const CanFrame &f); // "18FF50E5 [8] 01 02 03 …" fuer Diagnose
+bool can_bitrate_ok(uint32_t br);              // 50, 100, 125, 250, 500 oder 1000 kbit/s
+// Fahrzeug-CAN (vehcan.cpp): schneller Abgriff ohne Kopie der Abo-Liste (Fahrzeugbusse senden Tausende Nachrichten
+// je Sekunde). Aufruf im CAN-Task – kurz halten. nullptr = aus.
+void can_set_tap(void (*fn)(const CanFrame &));
+// Erzwingt "nur mithoeren" mit dieser Bitrate, ohne die Einstellung zu aendern (0 = wieder wie eingestellt).
+// Das Panel sendet und bestaetigt dann nichts – auch nicht fuer RV-C/NMEA 2000/Akkus.
+void can_force_listen(uint32_t bitrate);
+uint32_t can_forced();                         // 0 = nicht erzwungen
+uint32_t can_last_rx_ms();                     // Zeit der letzten Nachricht (millis), 0 = noch keine

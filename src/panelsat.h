@@ -36,6 +36,8 @@ struct SatNode {
 };
 
 void panelsat_begin();
+void panelsat_time_tick();   // Uhrzeit an die Satelliten (main loop, jede Sekunde aufrufen)
+void panelsat_hb_tick();     // Lebenszeichen fuer Satelliten mit Ausweich-WLAN (main loop, jede Sekunde)
 uint32_t panelsat_version();
 
 // MQTT (aus z2m.cpp)

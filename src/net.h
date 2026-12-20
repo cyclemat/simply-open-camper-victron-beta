@@ -12,6 +12,7 @@ struct WifiNet {
 void net_begin();
 void net_loop();
 void net_reconnect();                // nach Aenderung von g_settings.wifi_*
+void net_open_setup_ap();            // Geraete ohne Menue (UI_WEB_SETUP): Panel-WLAN jetzt zuschalten (Mehrfach-Reset, BOOT)
 uint8_t net_mode();                  // NetMode beim Start (Wechsel erfordert Neustart)
 
 // Camp-WLAN (Station)
@@ -43,4 +44,6 @@ uint32_t net_offline_ms();           // wie lange das Camp-WLAN schon getrennt i
 bool net_time_valid();
 void net_set_time(uint32_t epoch);   // Uhrzeit vom Browser uebernehmen (ohne Internet)
 void net_set_time_manual(time_t epoch);   // Uhrzeit von Hand (Einstellungen am Panel)
-const char *net_time_source();       // "Internet", "Browser", "Uhrenchip", "von Hand" oder "" (unbekannt)
+void net_set_time_module(time_t epoch);  // Uhrenmodul DS3231/DS1307 (Sensoren am Kabel), nur ohne gueltige Zeit
+bool net_set_time_gps(uint32_t epoch);    // Uhrzeit vom GPS-Empfaenger (gps.cpp); Internet hat Vorrang. true = gestellt
+const char *net_time_source();       // "Internet", "GPS", "Browser", "Uhrenchip", "Uhrenmodul", "von Hand" oder "" (unbekannt)

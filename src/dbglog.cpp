@@ -1,5 +1,6 @@
 // Debug-Log (Fehlersuche) – siehe dbglog.h
 #include "dbglog.h"
+#include "net.h"
 #if WITH_DBGLOG
 #include <Arduino.h>
 #include <Preferences.h>
@@ -11,7 +12,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <algorithm>
+#include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_system.h"
@@ -38,6 +42,7 @@ char *s_ring = nullptr;
 size_t s_ring_cfg = 8192, s_ring_sz = 0, s_ring_pos = 0;
 bool s_ring_full = false;
 std::string s_dir, s_file;
+std::string s_direct;   // dbglog_text(): laengere Bloecke, die der Zwischenpuffer (1-2 KB) nicht fasst
 
 const char *(*s_storage)() = nullptr;
 std::string (*s_status)() = nullptr;
@@ -128,6 +133,99 @@ const char *reset_text() {
   }
 }
 
+// ---------------------------------------------------------------- Absturzstelle
+// Bei einem Absturz (Panic) merkt sich der Arduino-Panic-Haken Programmadresse, Rueckspruenge, Task und Laufzeit in
+// einem Speicherbereich, den der Neustart nicht loescht (__NOINIT_ATTR, ~170 Byte). Beim naechsten Start wird daraus
+// eine Textzeile (Kopf des Debug-Logs, serieller Befehl "debug"). Zuordnen zur Quellzeile: mit der ELF-Datei derselben
+// Firmware (Kennung "ELF …") per addr2line. Braucht das Linker-Flag -Wl,--wrap=esp_panic_handler (platformio.ini),
+// sonst ruft niemand den Haken – dann bleibt es einfach bei "ABSTURZ (Panic)".
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+const uint32_t CRASH_MAGIC = 0x534F4331;   // "SOC1"
+const int CRASH_BT = 24;
+struct CrashRec {
+  uint32_t magic;
+  uint32_t sum;
+  uint32_t pc;
+  uint32_t up_s;
+  int8_t core;
+  uint8_t n;
+  uint8_t flags;   // Bit 0 Backtrace kaputt, Bit 1 geht weiter (gekuerzt)
+  uint8_t pad;
+  char reason[48];
+  char task[16];
+  char elf[12];
+  uint32_t bt[CRASH_BT];
+};
+__NOINIT_ATTR CrashRec s_crash;
+char s_elf[12] = "";   // Kennung der laufenden Firmware (beim Start gefuellt, im Haken nur kopiert)
+
+uint32_t crash_sum(const CrashRec &r) {
+  const uint8_t *p = (const uint8_t *)&r.pc;
+  const uint8_t *e = (const uint8_t *)(&r + 1);
+  uint32_t s = 0x9E3779B9;
+  while (p < e) s = (s ^ *p++) * 16777619u;
+  return s;
+}
+
+void crash_copy(char *dst, size_t sz, const char *src) {
+  size_t i = 0;
+  if (src)
+    for (; i + 1 < sz && src[i]; i++) dst[i] = src[i];
+  dst[i] = 0;
+}
+
+// laeuft im Panic-Handler: nichts anlegen, nichts sperren, nur Werte kopieren
+void crash_handler(arduino_panic_info_t *info, void *) {
+  CrashRec &r = s_crash;
+  r.magic = 0;
+  r.pc = (uint32_t)info->pc;
+  r.up_s = (uint32_t)(esp_timer_get_time() / 1000000);
+  r.core = (int8_t)info->core;
+  r.pad = 0;
+  crash_copy(r.reason, sizeof(r.reason), info->reason);
+  crash_copy(r.task, sizeof(r.task), pcTaskGetName(nullptr));
+  crash_copy(r.elf, sizeof(r.elf), s_elf);
+  unsigned n = info->backtrace_len > (unsigned)CRASH_BT ? CRASH_BT : info->backtrace_len;
+  for (unsigned i = 0; i < n; i++) r.bt[i] = info->backtrace[i];
+  for (unsigned i = n; i < (unsigned)CRASH_BT; i++) r.bt[i] = 0;
+  r.n = (uint8_t)n;
+  r.flags = (info->backtrace_corrupt ? 1 : 0) | (info->backtrace_continues || info->backtrace_len > n ? 2 : 0);
+  r.sum = crash_sum(r);
+  r.magic = CRASH_MAGIC;
+}
+#endif
+std::string s_crash_text;   // "" = letzter Start war kein (aufgezeichneter) Absturz
+
+void crash_begin() {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  CrashRec &r = s_crash;
+  if (esp_reset_reason() == ESP_RST_PANIC && r.magic == CRASH_MAGIC && r.sum == crash_sum(r) && r.n <= CRASH_BT) {
+    char b[160];
+    r.reason[sizeof(r.reason) - 1] = r.task[sizeof(r.task) - 1] = r.elf[sizeof(r.elf) - 1] = 0;
+    snprintf(b, sizeof(b), "Absturzstelle: %s | Kern %d | Task %s | nach %lu s | ELF %s | PC 0x%08lx\n",
+             r.reason[0] ? r.reason : "?", (int)r.core, r.task[0] ? r.task : "?", (unsigned long)r.up_s,
+             r.elf[0] ? r.elf : "?", (unsigned long)r.pc);
+    s_crash_text = b;
+#if CONFIG_IDF_TARGET_ARCH_RISCV
+    // RISC-V: erster Wert = Stapelzeiger, danach alle Programmadressen, die auf dem Stapel lagen (nicht nur Rueckspruenge)
+    s_crash_text += r.n ? "Stapel (SP zuerst):" : "Stapel: –";
+#else
+    s_crash_text += r.n ? "Backtrace:" : "Backtrace: –";
+#endif
+    for (int i = 0; i < r.n; i++) {
+      snprintf(b, sizeof(b), " 0x%08lx", (unsigned long)r.bt[i]);
+      s_crash_text += b;
+    }
+    if (r.flags & 1) s_crash_text += " (unvollstaendig)";
+    else if (r.flags & 2) s_crash_text += " …";
+    s_crash_text += "\n";
+  }
+  r.magic = 0;
+  esp_app_get_elf_sha256(s_elf, 10);   // 9 Hex-Zeichen wie in der Startmeldung von ESP-IDF
+  set_arduino_panic_handler(crash_handler, nullptr);
+#endif
+}
+
 // full = auch die Angaben der Firmware (MQTT, Cerbo …) – erst nach dem Start, vorher gibt es deren Mutexe noch nicht
 std::string status_line(bool full) {
   char b[220];
@@ -142,7 +240,13 @@ std::string status_line(bool full) {
     n += snprintf(b + n, sizeof(b) - n, ", PSRAM %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   if (full && n < (int)sizeof(b)) {
     if (WiFi.status() == WL_CONNECTED)
-      n += snprintf(b + n, sizeof(b) - n, ", WLAN %d dBm %s", (int)WiFi.RSSI(), WiFi.localIP().toString().c_str());
+      n += snprintf(b + n, sizeof(b) - n, ", WLAN %d dBm %s",
+#if PANEL_SATELLITE
+                    (int)WiFi.RSSI(),   // der Satellit hat kein net.cpp (und keinen Funkchip, der haengen kann)
+#else
+                    net_rssi(),
+#endif
+                    WiFi.localIP().toString().c_str());
     else
       n += snprintf(b + n, sizeof(b) - n, ", WLAN getrennt");
   }
@@ -219,6 +323,7 @@ void task(void *) {
     snprintf(h, sizeof(h), "===== Debug-Log an – Simple Open Camper %s, %s, letzter Start: %s, Laufzeit %lu s =====\n",
              SOC_VERSION, when, reset_text(), (unsigned long)(millis() / 1000));
     out = h;
+    if (!s_crash_text.empty()) out += stamp() + s_crash_text;   // wo der letzte Start abgestuerzt ist
     out += stamp() + status_line(false);   // beim Einschalten waehrend des Starts: nur Speicher
   }
   while (s_run) {
@@ -230,15 +335,29 @@ void task(void *) {
     memcpy(s_take, s_stage, n);
     s_stage_n = 0;
     portEXIT_CRITICAL(&s_mux);
-    for (size_t i = 0; i < n; i++) {
-      char c = s_take[i];
-      if (c == '\r') continue;
-      if (line_start) {
-        out += stamp();
-        line_start = false;
+    auto feed = [&](const char *p, size_t len) {
+      for (size_t i = 0; i < len; i++) {
+        char c = p[i];
+        if (c == '\r') continue;
+        if (line_start) {
+          out += stamp();
+          line_start = false;
+        }
+        out += c;
+        if (c == '\n') line_start = true;
       }
-      out += c;
-      if (c == '\n') line_start = true;
+    };
+    feed(s_take, n);
+    std::string direct;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    direct.swap(s_direct);
+    xSemaphoreGive(s_lock);
+    if (!direct.empty()) {
+      if (!line_start) {
+        out += '\n';
+        line_start = true;
+      }
+      feed(direct.data(), direct.size());
     }
     uint32_t now = millis();
     if (now - t_status >= STATUS_MS) {
@@ -273,7 +392,13 @@ void task(void *) {
       }
     }
     if (!fp) {
-      if (fbuf.size() > 16384) fbuf.erase(0, fbuf.size() - 16384);   // ohne Karte nicht endlos sammeln
+      // Ohne Karte nicht endlos sammeln. Ohne PSRAM (CYD, kleine Satelliten) nur 2 KB: 16 KB aus dem internen
+      // Speicher haben dort das WLAN zum Stillstand gebracht (Victron-Beta #12); das Log steht ohnehin im Ringpuffer.
+      const size_t keep = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) ? 16384 : 2048;
+      if (fbuf.size() > keep) {
+        fbuf.erase(0, fbuf.size() - keep);
+        if (keep < 16384 && fbuf.capacity() > 2 * keep) std::string(fbuf).swap(fbuf);
+      }
       continue;
     }
     if (now - t_file < FILE_MS || fbuf.empty()) continue;
@@ -355,12 +480,14 @@ void stop() {
   s_ring_sz = s_ring_pos = 0;
   s_dir.clear();
   s_file.clear();
+  std::string().swap(s_direct);
   xSemaphoreGive(s_lock);
 }
 
 }  // namespace
 
 void dbglog_begin(size_t ring, const char *(*storage)()) {
+  crash_begin();   // auch bei ausgeschaltetem Log: Absturzstelle des letzten Starts lesen, Haken setzen
   s_ring_cfg = ring < 2048 ? 2048 : ring;
   s_storage = storage;
   Preferences p;
@@ -372,6 +499,8 @@ void dbglog_begin(size_t ring, const char *(*storage)()) {
 }
 
 bool dbglog_on() { return s_on; }
+
+std::string dbglog_crash() { return s_crash_text; }
 
 void dbglog_set(bool on) {
   Preferences p;
@@ -395,6 +524,14 @@ void dbglog_set_status(std::string (*fn)()) { s_status = fn; }
 void dbglog_note(const char *text) {
   stage_write(text, strlen(text));
   stage_write("\n", 1);
+}
+
+void dbglog_text(const std::string &text) {
+  if (!s_run || !s_lock) return;
+  xSemaphoreTake(s_lock, portMAX_DELAY);
+  if (s_direct.size() + text.size() <= 16384) s_direct += text;
+  else s_lost += text.size();
+  xSemaphoreGive(s_lock);
 }
 
 std::string dbglog_ring() {

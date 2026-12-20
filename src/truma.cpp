@@ -11,6 +11,7 @@
 #include "votronic.h"
 #include "freshjet.h"   // Dometic FreshJet (Klimaanlage)
 #include "carawater.h"  // CARAWATER-Wasserpumpe
+#include "ipixel.h"     // iPixel-LED-Anzeigen
 #include "seelevel.h"   // Garnet SeeLevel (nur Werbepakete)
 #include "blesens.h"    // Weitere Bluetooth-Geraete (Govee, Inkbird, Xiaomi, BM2, Junctek, LevelMate)
 #include "victron_ctl.h"
@@ -23,6 +24,7 @@ __attribute__((weak)) bool web_busy() { return false; }
 __attribute__((weak)) bool bt_panel_off() { return false; }
 #include "sat_proto.h"
 #include "c6_filter.h"   // P4: Bluetooth-Vorfilter im Funkchip (eigene C6-Firmware)
+#include "dbglog.h"      // Debug-Log (dbglog_on): Diagnose nur wenn eingeschaltet
 #include "btmod.h"       // externes BT-Modul am Kabel (Bluetooth am Panel aus)
 
 #include <Arduino.h>
@@ -429,7 +431,7 @@ std::string truma_ble_status() {
   if (c6f_active()) r += " (C6-Vorfilter " + std::to_string(c6f_count()) + ")";
 #endif
   if (scanning && s_scan_busy) r += " (sparsam)";
-  if (s_wl_broken) r += " (Whitelist abgeschaltet: nichts empfangen)";
+  if (s_wl_broken) r += " (Whitelist abgeschaltet: Geraete kamen nicht durch)";
   if (last_ms && now - last_ms >= 1000) {
     uint32_t dt = now - last_ms;
     r += ", " + std::to_string((uint32_t)((uint64_t)(adv - last_adv) * 60000 / dt)) + " Pakete/min (Victron " +
@@ -465,6 +467,26 @@ __attribute__((weak)) void satpair_connect_now() {}
 
 static void wl_note(const NimBLEAdvertisedDevice *dev);   // Whitelist: Adresstyp eingerichteter Geraete lernen (unten)
 
+// Sucht die Rotarex-DIMES-Dienst-UUID (2b67836a-…) direkt im Roh-Werbepaket. Robuster als isAdvertisingService:
+// manche Bluetooth-Stacks bzw. der Weg ueber den C6-Funkchip (P4) melden eine 128-Bit-UUID nicht als "Service".
+// RTX_LE = dieselbe UUID in der Reihenfolge, wie sie im Werbepaket steht (little endian).
+static bool adv_has_rtx_uuid(const NimBLEAdvertisedDevice *dev) {
+  static const uint8_t RTX_LE[16] = {0xE8, 0xBD, 0xE1, 0x05, 0x1B, 0x38, 0xBF, 0xA1,
+                                     0xDA, 0x45, 0x3D, 0x18, 0x6A, 0x83, 0x67, 0x2B};
+  const std::vector<uint8_t> &pl = dev->getPayload();
+  size_t i = 0;
+  while (i + 1 < pl.size()) {
+    uint8_t len = pl[i];
+    if (len == 0 || i + 1 + len > pl.size()) break;
+    uint8_t type = pl[i + 1];
+    if ((type == 0x06 || type == 0x07) && len >= 17)          // (un)vollstaendige Liste 128-Bit-Dienste
+      for (size_t o = i + 2; o + 16 <= i + 1 + (size_t)len; o += 16)
+        if (memcmp(&pl[o], RTX_LE, 16) == 0) return true;
+    i += len + 1;
+  }
+  return false;
+}
+
 class ScanCB : public NimBLEScanCallbacks {
  public:   // auch fuer Pakete vom externen BT-Modul (btmod_tick)
   void onResult(const NimBLEAdvertisedDevice *dev) override {
@@ -493,6 +515,7 @@ class ScanCB : public NimBLEScanCallbacks {
     if (votronic_ble_needed() && votronic_on_adv(dev)) return;
     if (freshjet_ble_needed() && freshjet_on_adv(dev)) return;
     if (carawater_ble_needed() && carawater_on_adv(dev)) return;
+    if (ipixel_on_adv(dev)) return;   // iPixel-LED-Anzeigen (merkt Signal/Adresse auch ohne Auftrag)
     if (seelevel_ble_needed() && seelevel_on_adv(dev)) return;
   if (shb_ble_needed() && shb_on_adv(dev)) return;   // HobbyConnect-Box
     bool truma = false;
@@ -501,7 +524,35 @@ class ScanCB : public NimBLEScanCallbacks {
       mac = lower(dev->getAddress().toString());
       std::string md = dev->getManufacturerData();
       uint16_t mid = md.size() >= 2 ? ((uint8_t)md[0] | ((uint8_t)md[1] << 8)) : 0;
-      if (mid == SAT_ADV_COMPANY) {   // Satellit sendet Werte per Bluetooth
+      // Rotarex DIMES wirbt mit Company-ID 0xFFFF – dieselbe Kennung nutzen unsere Satelliten (SAT_ADV_COMPANY). Deshalb
+      // ZUERST pruefen, ob es ein Rotarex ist (Dienst-UUID, Name oder schon eingerichtet); bis 0.2.51 stand der
+      // Satelliten-Zweig davor und verschluckte jedes Rotarex-Paket (Issue #25).
+      // isAdvertisingService reicht nicht ueberall (C6-Weg) -> zusaetzlich die UUID im Roh-Werbepaket suchen.
+      static const NimBLEUUID RTX_UUID("2b67836a-183d-45da-a1bf-381b05e1bde8");
+      bool rtx = false;
+      if (mid == 0xFFFF) {
+        bool svc = dev->isAdvertisingService(RTX_UUID);       // UUID als Dienst gemeldet
+        bool raw = adv_has_rtx_uuid(dev);                     // UUID direkt im Roh-Werbepaket
+        bool named = dev->haveName() && dev->getName().rfind("SRG-1-WAVE", 0) == 0;  // Name (nur aktiver Scan)
+        bool known = mopeka_is_rotarex(mac);                  // schon als Rotarex eingerichtet
+        rtx = svc || raw || named || known;
+        // Satelliten senden mit derselben Kennung mehrmals je Sekunde -> nur Rotarex (bzw. waehrend der Gas-Suche
+        // auch Unerkanntes) vermerken, und hoechstens alle 30 s
+        if (dbglog_on() && (rtx || mopeka_discovery_running())) {
+          static uint32_t s_rtx_log[2];
+          uint32_t now_ms = millis();
+          uint32_t &last = s_rtx_log[rtx ? 1 : 0];
+          if (!last || now_ms - last > 30000) {
+            last = now_ms ? now_ms : 1;
+            log_w("BLE 0xFFFF %s: Rotarex %s (Dienst %d, Roh %d, Name %d, bekannt %d)", mac.c_str(),
+                  rtx ? "erkannt" : "nicht erkannt", svc ? 1 : 0, raw ? 1 : 0, named ? 1 : 0, known ? 1 : 0);
+          }
+        }
+#if WITH_BMS
+        if (rtx) bms_note_foreign(mac);   // steht er faelschlich bei den Bluetooth-Geraeten: dort nie verbinden
+#endif
+      }
+      if (mid == SAT_ADV_COMPANY && !rtx) {   // Satellit sendet Werte per Bluetooth
         if (ble_proto_on(BLE_P_SAT)) panelsat_on_adv(mac, (const uint8_t *)md.data(), md.size(), dev->getRSSI());
         return;
       }
@@ -513,7 +564,7 @@ class ScanCB : public NimBLEScanCallbacks {
         }
         return;
       }
-      if (ble_proto_on(BLE_P_MOPEKA) && mopeka_on_adv(mac, (const uint8_t *)md.data(), md.size(), dev->getRSSI(), dev->haveName() ? dev->getName() : std::string())) return;
+      if (ble_proto_on(BLE_P_MOPEKA) && mopeka_on_adv(mac, (const uint8_t *)md.data(), md.size(), dev->getRSSI(), dev->haveName() ? dev->getName() : std::string(), rtx)) return;
       truma = mid == MANUFACTURER_ID;
     }
     if (!ble_proto_on(BLE_P_TRUMA)) return;
@@ -676,13 +727,31 @@ static bool wl_decide(bool open_needed, std::vector<NimBLEAddress> &out, bool *s
   if (open_needed || s_wl.empty()) return false;
   bool hw = !s_wl_too_many && !s_wl_no && !s_wl_broken;   // Whitelist im Controller moeglich
   if (!hw && !soft_ok) return false;
-  if (hw && s_wl_active && s_wl_since && now - s_wl_since > WL_DEAD_MS && s_cnt_adv == s_wl_adv0 && s_ble_ready &&
+  if (hw && s_wl_active && s_wl_since && now - s_wl_since > WL_DEAD_MS && s_ble_ready &&
       NimBLEDevice::getScan()->isScanning()) {
-    s_wl_broken = true;
-    log_w("Bluetooth: mit Whitelist seit %u s kein Paket – hoere bis zum Neustart wieder alle Geraete",
-          (unsigned)((now - s_wl_since) / 1000));
-    if (!soft_ok) return false;
-    hw = false;
+    // a) gar kein Paket mehr (Issue #7); b) ein Geraet, das kurz vor dem Einschalten der Whitelist noch sendete, ist seitdem
+    // verstummt, waehrend andere weiter ankommen (Issue #19: Victron "kein Empfang" nach wenigen Minuten, Akku lief weiter)
+    bool dead = s_cnt_adv == s_wl_adv0;
+    char lost[18] = "";
+    if (!dead) {
+      Lock l;
+      for (auto &d : s_wl)
+        if (d.seen && (int32_t)(s_wl_since - d.seen) >= 0 && s_wl_since - d.seen < 60000) {
+          snprintf(lost, sizeof(lost), "%02x:%02x:%02x:%02x:%02x:%02x", d.a[5], d.a[4], d.a[3], d.a[2], d.a[1], d.a[0]);
+          break;
+        }
+    }
+    if (dead || lost[0]) {
+      s_wl_broken = true;
+      if (dead)
+        log_w("Bluetooth: mit Whitelist seit %u s kein Paket – hoere bis zum Neustart wieder alle Geraete",
+              (unsigned)((now - s_wl_since) / 1000));
+      else
+        log_w("Bluetooth: %s seit Start der Whitelist (%u s) nicht mehr gehoert – hoere bis zum Neustart wieder alle Geraete",
+              lost, (unsigned)((now - s_wl_since) / 1000));
+      if (!soft_ok) return false;
+      hw = false;
+    }
   }
   if (s_wl_open_until) {   // offenes Fenster (Lernen nach dem Start, fehlende Geraete)
     if ((int32_t)(now - s_wl_open_until) < 0) return false;
@@ -831,8 +900,16 @@ static void scan_start(bool setup, bool busy, const std::vector<NimBLEAddress> *
   s_scan_busy = busy;
   s_wl_active = use_wl;
   s_wl_n = use_wl ? (uint8_t)s_wl_cur.size() : 0;
-  s_wl_since = use_wl ? (millis() | 1) : 0;
-  s_wl_adv0 = s_cnt_adv;
+  // Beginn der Whitelist-Phase merken – NICHT bei jedem Neustart des Scans: der Scan haelt fuer Akku-Verbindungen,
+  // Abfragen und Messungen staendig kurz an. Mit Neusetzen kam der Waechter (wl_decide) nie auf WL_DEAD_MS, und das
+  // "zuletzt gehoert" eines verstummten Geraets lag nicht mehr kurz vor dem Start (Issue #19, 0.2.45: Victron weg nach
+  // 2-3 min, nach 10 min im offenen Fenster wieder da). Die Phase endet erst, wenn wieder offen gehoert wird.
+  if (!use_wl) {
+    s_wl_since = 0;
+  } else if (!s_wl_since) {
+    s_wl_since = millis() | 1;
+    s_wl_adv0 = s_cnt_adv;
+  }
 }
 
 static void scan_stop() {
@@ -858,7 +935,8 @@ static bool ble_needed_soon() {
          (inetx_enabled() && ble_proto_on(BLE_P_INETX)) || (hymer_enabled() && ble_proto_on(BLE_P_HYMER)) ||
          (inetbox_enabled() && ble_proto_on(BLE_P_INETBOX)) ||
          ble_proto_on(BLE_P_SAT) || hobby_ble_needed() || votronic_ble_needed() || vctl_ble_needed() || shb_ble_needed() ||
-         freshjet_ble_needed() || carawater_ble_needed() || seelevel_ble_needed() || blesens_ble_needed();
+         freshjet_ble_needed() || carawater_ble_needed() || seelevel_ble_needed() || blesens_ble_needed() ||
+         ipixel_ble_needed();
 }
 
 static void worker(void *) {
@@ -1009,6 +1087,16 @@ static void worker(void *) {
       }
     }
     carawater_ble_loop();
+    // iPixel-LED-Anzeigen: nur zum Senden kurz verbinden (Text, Bild/GIF, an/aus …), danach trennen (ipixel.cpp)
+    if (ipixel_ble_needed()) {
+      ipixel_scan_wanted(want_passive, want_active);
+      if (ipixel_want_connect()) {
+        ble_init();
+        scan_stop();
+        ipixel_connect_now();
+        scanning = s_ble_ready && NimBLEDevice::getScan()->isScanning();
+      }
+    }
     // Weitere Bluetooth-Geraete: Werbepakete; Junctek/LevelMate mit Dauerverbindung (blesens.cpp)
     if (blesens_ble_needed()) {
       blesens_scan_wanted(want_passive, want_active);

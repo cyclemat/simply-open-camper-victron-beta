@@ -20,6 +20,7 @@ struct SatConfig {
   String id;                    // Teil der Topics: <base>/<id>/..., Standard "sat-<MAC-Ende>"
   String name;                  // Anzeigename, z. B. "Satellit Heck"
   String wifi_ssid, wifi_pass;
+  String wifi2_ssid, wifi2_pass;   // Ausweich-WLAN (bekommt der Satellit beim Einrichten vom Panel), "" = keins
   String mqtt_host, mqtt_user, mqtt_pass;
   uint16_t mqtt_port = 1883;
   String base = SAT_DEFAULT_BASE;

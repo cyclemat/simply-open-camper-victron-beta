@@ -3,6 +3,7 @@
 //   Lippert BottleCheck, Pro-200, TD40/TD200 (auch mit Mobilfunk)
 //   Standard-Familie (Hersteller-ID 0x000D, 23 Byte): Mopeka Check Standard, XL, eTrailer
 //   ausserdem Senso4s (Waage), Gasolina und SkyRC PTS01 / Berger Smart Level Gas (Ultraschall, Beta)
+//   sowie Rotarex DIMES (LPG-Füllstandssensor, Company-ID 0xFFFF, Prozent direkt)
 // Die Sensoren senden ihre Messwerte unverschluesselt in den Werbepaketen. Keine Verbindung, kein Schluessel.
 //
 // Das Modul haengt nur an NimBLE-freien Typen: Der Bluetooth-Scan (truma.cpp im Panel, spaeter der Satellit)
@@ -50,6 +51,8 @@ struct MopekaInfo {
   int rssi = 0;
   int32_t age_s = -1;          // Sekunden seit dem letzten Paket
   std::string status;          // "OK", "Kein Echo – Sensor richtig angebracht?", ...
+  bool app_capable = false;    // Sensor liefert Füllstand schon in Prozent (Rotarex DIMES) – Umschalter sinnvoll
+  bool app_scale = false;      // Anzeige wie Hersteller-App (EU-Umrechnung) statt Rohwert
 };
 
 struct MopekaFound {
@@ -68,20 +71,31 @@ static inline bool mopeka_is_key(const std::string &k) { return k.rfind(MOPEKA_K
 // Vom Bluetooth-Scan fuer jedes Paket mit Herstellerdaten aufgerufen.
 // md = komplette Herstellerdaten inkl. der zwei Bytes Hersteller-ID. true = war ein Mopeka-Paket.
 // name = Geraetename aus dem Werbepaket (SkyRC PTS01 erkennt man nur daran).
-bool mopeka_on_adv(const std::string &mac, const uint8_t *md, size_t len, int rssi, const std::string &name = std::string());
+// rotarex = der Scanner hat die Rotarex-DIMES-Dienst-UUID im Paket gesehen (Company-ID 0xFFFF ist sonst mehrdeutig).
+bool mopeka_is_rotarex(const std::string &mac);    // MAC ist als Rotarex DIMES eingerichtet (dann ohne UUID vertrauen)
+bool mopeka_on_adv(const std::string &mac, const uint8_t *md, size_t len, int rssi, const std::string &name = std::string(),
+                   bool rotarex = false);
 
 std::vector<MopekaInfo> mopeka_list();
 bool mopeka_get(const std::string &key, MopekaInfo &out);
 
-void mopeka_discovery_start();                     // 3 Minuten nach Sensoren suchen
+void mopeka_discovery_start(uint32_t minutes = 3); // nach Sensoren suchen (1 … 30 Minuten, Vorgabe 3)
+void mopeka_discovery_stop();                      // Suche vorzeitig beenden (Fundliste bleibt)
+uint32_t mopeka_discovery_left_s();                // Restzeit der Suche in Sekunden (0 = läuft nicht)
+// Anzeige-Text "Hersteller + Modell": nur echte Mopeka-Modelle bekommen "Mopeka " davor (nicht Rotarex, Senso4s …)
+std::string mopeka_source_text(const std::string &model_text);
 bool mopeka_discovery_running();
 std::vector<MopekaFound> mopeka_found();
 
-std::string mopeka_add(const std::string &mac, const std::string &name, int tank);  // "" = ok
+// "" = ok. model: Typ beim Eintragen von Hand (0 Mopeka automatisch, 0x200 Senso4s, 0x300 Gasolina, 0x400 SkyRC PTS01,
+// 0x500 Rotarex DIMES), -1 = aus der Suche uebernehmen. Die Adresse darf Trennzeichen (: - . Leerzeichen) haben.
+std::string mopeka_add(const std::string &mac, const std::string &name, int tank, int model = -1);
 void mopeka_remove(const std::string &mac);
 void mopeka_rename(const std::string &mac, const std::string &name);
 // tank = Vorgabe; bei MOPEKA_TANK_CUSTOM gelten empty_mm/full_mm/capacity
 std::string mopeka_set_tank(const std::string &mac, int tank, int empty_mm, int full_mm, float capacity);
+// Rotarex DIMES: Anzeige wie Hersteller-App (EU) statt Rohwert umschalten
+std::string mopeka_set_appscale(const std::string &mac, bool on);
 
 size_t mopeka_tank_count();
 const MopekaTank &mopeka_tank(size_t i);

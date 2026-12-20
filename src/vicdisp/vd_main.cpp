@@ -379,6 +379,10 @@ void h_state() {
     if (m.quality != MOPEKA_NO_VALUE) o["quality"] = m.quality;
     o["age"] = m.age_s;
     o["status"] = tr_parts(m.status);
+    if (m.app_capable) {   // Rotarex DIMES: Umschalter Rohwert <-> Anzeige wie App
+      o["app"] = true;
+      o["appscale"] = m.app_scale;
+    }
   }
   JsonArray mf = mp["found"].to<JsonArray>();
   for (auto &f : mopeka_found()) {
@@ -707,7 +711,7 @@ void h_mopeka() {
   if (!body(d)) return;
   if (d["scan"] | false) mopeka_discovery_start();
   if (!d["add"].isNull()) {
-    std::string err = mopeka_add(d["add"]["mac"] | "", d["add"]["name"] | "", d["add"]["tank"] | 0);
+    std::string err = mopeka_add(d["add"]["mac"] | "", d["add"]["name"] | "", d["add"]["tank"] | 0, d["add"]["model"] | -1);
     if (!err.empty()) return send_err(err.c_str());
   }
   if (d["remove"].is<const char *>()) mopeka_remove(d["remove"].as<const char *>());
@@ -715,6 +719,10 @@ void h_mopeka() {
   if (!d["tank"].isNull()) {
     std::string err = mopeka_set_tank(d["tank"]["mac"] | "", d["tank"]["tank"] | 0, d["tank"]["empty"] | 38,
                                       d["tank"]["full"] | 366, d["tank"]["cap"] | 11.0f);
+    if (!err.empty()) return send_err(err.c_str());
+  }
+  if (!d["appscale"].isNull()) {
+    std::string err = mopeka_set_appscale(d["appscale"]["mac"] | "", d["appscale"]["on"] | false);
     if (!err.empty()) return send_err(err.c_str());
   }
   send_ok();

@@ -46,7 +46,7 @@ struct Settings {
   uint8_t web_mode = 0;        // Webinterface: 0 immer an, 1 nur bei Bedarf (Knopf am Panel, aus nach 15 min ohne Zugriff)
   String ap_ssid, ap_pass;     // Panel-WLAN (Router/Kombi)
   uint8_t ap_channel = 13;
-  bool mqtt_on = true;         // MQTT ganz aus: kein Client, keine Verbindungsversuche (Zigbee2MQTT faellt weg)
+  bool mqtt_on = false;        // MQTT ganz aus: kein Client, keine Verbindungsversuche (Zigbee2MQTT faellt weg)
   bool mqtt_auto = true;       // Broker im Panel-WLAN automatisch suchen (Router/Kombi)
   String wifi_ssid, wifi_pass;
   String hostname;
@@ -63,6 +63,8 @@ struct Settings {
   bool bar_min = false;        // Kopfleiste: nur das Einstellungs-Symbol (ohne Reiter, Uhr, Statussymbole);
                                // Seiten wechseln dann nur durch Wischen, unten zeigen Punkte die Seite
                                // (wie open-simple-HA Display)
+  bool small_tiles = false;    // Kleine Displays (5"): Kachelnamen zweizeilig + eine Schriftstufe kleiner, engere
+                               // Abstaende. Ab Werk aus (7"/10" unveraendert). Reines UI-Rendering, kein Neu-Flash.
   String tz;
   // LED-Ring (nur Boards mit UI_LEDRING, z. B. CrowPanel 1.46")
   bool ring_knob = true;       // beim Drehen zeigt ein Lichtpunkt die Stelle in der Geraeteliste

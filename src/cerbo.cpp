@@ -9,10 +9,14 @@
 #include <string.h>
 #include <Preferences.h>
 #include "mqtt_client.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "net.h"
 #include "i18n/i18n.h"
+#if defined(BOARD_P4) && BOARD_P4
+#include "app_config.h"   // APP_EXTMEM_MIN
+#endif
 
 // ---------------------------------------------------------------- Venus OS MQTT
 // Werte:     N/<Portal-ID>/<Dienst>/<Instanz>/<Pfad>   Inhalt {"value": <Zahl|Text|null>}
@@ -85,6 +89,18 @@ static const char *SUBS[] = {
     "alternator/+/Dc/#",
     "alternator/+/CustomName",
     "alternator/+/ProductName",
+    // DC-Generatoren als Ladequelle (Victron-Uebersicht "DC-Lader"): Brennstoffzelle (EFOY), DC-Generator, DC-Quelle
+    "fuelcell/+/State",
+    "fuelcell/+/Dc/0/#",
+    "fuelcell/+/CustomName",
+    "fuelcell/+/ProductName",
+    "dcgenset/+/State",
+    "dcgenset/+/Dc/0/#",
+    "dcgenset/+/CustomName",
+    "dcgenset/+/ProductName",
+    "dcsource/+/Dc/0/#",
+    "dcsource/+/CustomName",
+    "dcsource/+/ProductName",
     // Meldungen des GX (Alarme, Warnungen, Infos) fuer die Victron-Uebersicht (ui/ui_gxov.cpp, Unterseite Meldungen)
     "platform/0/Notifications/+/#",
 };
@@ -92,8 +108,17 @@ static const char *SUBS[] = {
 enum { T_SOLAR, T_GRID, T_CHARGER, T_BATTERY, T_DC, T_INVERTER, T_COUNT };
 static const char *TILE_ID[T_COUNT] = {"solar", "grid", "charger", "battery", "dc", "inverter"};
 static const char *MPPT_PREFIX = "mppt";   // je Solarregler: "cerbo:mppt<Instanz>"
-static const char *DCDC_PREFIX = "dcdc";   // je DC-DC-Lader: "cerbo:dcdc<Instanz>", Lichtmaschinenregler: Instanz + 1000
+static const char *DCDC_PREFIX = "dcdc";   // je DC-DC-Lader: "cerbo:dcdc<Instanz>", Lichtmaschinenregler: Instanz + 1000,
+                                           // Brennstoffzelle + 2000, DC-Generator + 3000, DC-Quelle + 4000
 static const int ALT_OFFSET = 1000;
+static const char *const DC_SVC[] = {"dcdc", "alternator", "fuelcell", "dcgenset", "dcsource"};
+static const char *const DC_NAME[] = {"DC-DC-Lader", "Lichtmaschinenregler", "Brennstoffzelle", "DC-Generator",
+                                      "DC-Quelle"};
+static int dc_svc(const std::string &svc) {   // Index in DC_SVC, -1 = kein DC-Lader-Dienst
+  for (int i = 0; i < 5; i++)
+    if (svc == DC_SVC[i]) return i;
+  return -1;
+}
 
 struct Dcdc {
   float in_v = NAN, in_i = NAN, in_p = NAN, out_v = NAN, out_i = NAN, out_p = NAN;
@@ -444,9 +469,10 @@ static void handle(const std::string &topic, const char *payload, size_t len) {
     else if (path == "CustomName") t.custom = str;
     else if (path == "ProductName") t.product = str;
     else return;
-  } else if (svc == "dcdc" || svc == "alternator") {
-    bool alt = svc == "alternator";
-    Dcdc &x = d.dcdc[inst + (alt ? ALT_OFFSET : 0)];
+  } else if (dc_svc(svc) >= 0) {
+    int k = dc_svc(svc);
+    bool alt = k > 0;   // nur der DC-DC-Lader ist schaltbar
+    Dcdc &x = d.dcdc[inst + k * ALT_OFFSET];
     x.alt = alt;
     if (path == "State") x.state = to_int(v);
     else if (path == "Mode") x.mode = to_int(v);
@@ -584,6 +610,17 @@ static void mqtt_event(void *, esp_event_base_t, int32_t id, void *data) {
 }
 
 // ---------------------------------------------------------------- Client
+static constexpr uint32_t CERBO_MQTT_STACK = 4096;
+static constexpr uint32_t CERBO_RETRY_MS = 60000;   // Neuversuch nach Speichermangel
+static uint32_t s_retry_ms = 0;                     // != 0: Client fehlgeschlagen, ab hier neu versuchen
+
+static void mem_short() {
+  s_retry_ms = millis() | 1;
+  set_status(tr("Zu wenig Speicher – neuer Versuch in 1 min"));
+  log_w("Cerbo: zu wenig interner Speicher fuer den MQTT-Task (groesster Block %u B)",
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
 static void stop_client() {
   if (!s_client) return;
   esp_mqtt_client_stop(s_client);
@@ -596,6 +633,12 @@ static void start_client() {
   CerboConfig c = cerbo_config();
   if (c.host.empty()) {
     set_status(tr("Nicht eingerichtet"));
+    return;
+  }
+  // Der MQTT-Task braucht seinen Stack im internen RAM (am S3 oft knapp). Fehlt er, nicht still bei „Verbinde …“
+  // haengen bleiben, sondern melden und spaeter neu versuchen.
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < CERBO_MQTT_STACK + 1024) {
+    mem_short();
     return;
   }
   s_c_host = c.host;
@@ -619,15 +662,28 @@ static void start_client() {
   cfg.network.timeout_ms = 20000;   // schwaches WLAN: laengere Funkloecher ueberstehen ("Network timeout while reading")
   cfg.buffer.size = 1024;
   cfg.buffer.out_size = 512;
-  cfg.task.stack_size = 4096;
+  cfg.task.stack_size = CERBO_MQTT_STACK;
   cfg.task.priority = 4;
+#if defined(BOARD_P4) && BOARD_P4
+  heap_caps_malloc_extmem_enable(16);   // P4: Puffer (1024 + 512 B) und Client-Struktur ins PSRAM, Stack entsteht erst beim Start
+#endif
   s_client = esp_mqtt_client_init(&cfg);
+#if defined(BOARD_P4) && BOARD_P4
+  heap_caps_malloc_extmem_enable(APP_EXTMEM_MIN);
+#endif
   if (!s_client) {
     set_status(tr("MQTT-Client konnte nicht starten"));
+    s_retry_ms = millis() | 1;
     return;
   }
   esp_mqtt_client_register_event(s_client, MQTT_EVENT_ANY, mqtt_event, nullptr);
-  esp_mqtt_client_start(s_client);
+  if (esp_mqtt_client_start(s_client) != ESP_OK) {   // meist: Task-Stack nicht anlegbar ("Error create mqtt task")
+    esp_mqtt_client_destroy(s_client);
+    s_client = nullptr;
+    mem_short();
+    return;
+  }
+  s_retry_ms = 0;
   char b[96];
   snprintf(b, sizeof(b), tr("Verbinde mit %s …"), s_c_host.c_str());
   set_status(b);
@@ -692,6 +748,8 @@ static void cerbo_task(void *) {
       s_restart = false;
       stop_client();
       start_client();
+    } else if (!s_client && s_retry_ms && net && millis() - s_retry_ms >= CERBO_RETRY_MS) {
+      start_client();   // nach Speichermangel (setzt s_retry_ms bei erneutem Fehlschlag neu)
     }
     if (!s_client || !s_connected) continue;
     uint32_t now = millis();
@@ -914,8 +972,9 @@ static bool dcdc_tile(int id, VictronInfo &v) {
   v.kind = VIC_DCDC;
   v.age_s = s_connected ? 0 : (s_disc_ms ? (int32_t)((millis() - s_disc_ms) / 1000) : -1);
   v.status = s_status;
-  bool alt = id >= ALT_OFFSET;
-  std::string def = std::string(tr(alt ? "Lichtmaschinenregler" : "DC-DC-Lader")) + " " + std::to_string(alt ? id - ALT_OFFSET : id);
+  int k = id / ALT_OFFSET;
+  if (k > 4) k = 4;
+  std::string def = std::string(tr(DC_NAME[k])) + " " + std::to_string(id - k * ALT_OFFSET);
   auto it = s_d.dcdc.find(id);
   if (it == s_d.dcdc.end()) {
     v.name = def;

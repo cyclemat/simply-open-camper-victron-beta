@@ -114,6 +114,11 @@
 #ifndef BMS_HEATER_ON
 #define BMS_HEATER_ON 1
 #endif
+// Autoterm Air 2D/4D ueber den originalen Bluetooth-Adapter ("BLE pult", PU-28) als Dieselheizung Variante 5:
+// Ein/Aus, Stufe, Solltemperatur. BETA, ungetestet. docs/protokolle/autoterm_uart.md
+#ifndef BMS_AUTOTERM_ON
+#define BMS_AUTOTERM_ON BMS_HEATER_ON
+#endif
 #ifndef BMS_FRIDGE_ON
 #define BMS_FRIDGE_ON 1
 #endif
@@ -144,6 +149,110 @@
 #define BMS_INDUS_ON 1
 #endif
 #endif
+// Offgridtec-Akku (App "Offgridtec Akku Viewer", Bluetooth-Teil von Topband): Akku sendet von selbst ASCII-Hex-Rahmen
+// 'm' … 0x03 auf FFE4, das Panel hoert nur zu (sendet nichts). Kein fester Name -> nur von Hand zuzuordnen.
+// BETA, UNGETESTET. docs/protokolle/offgridtec_topband.md. Nicht im Mini-Display (Platz, keine Auswahl von Hand).
+#ifndef BMS_OFFGRIDTEC_ON
+#if PANEL_SATELLITE
+#define BMS_OFFGRIDTEC_ON 0
+#else
+#define BMS_OFFGRIDTEC_ON 1
+#endif
+#endif
+// SmartBat-Akkus (Name "SmartBat-A…"/"SmartBat-B…", App "LiFePO4 Power"): Befehle "+R<Adr><Reg><Anzahl>" und Antworten
+// "+RD,<Reg><Daten>" als Text, jedes Byte mit einem Schluessel aus dem Namen XOR-verknuepft; Typ B = Smart-Battery-
+// Standard (Adresse 16), Typ A = Adresse AA. BETA, UNGETESTET. docs/protokolle/smartbat.md. Nicht im Mini-Display.
+#ifndef BMS_SMARTBAT_ON
+#if PANEL_SATELLITE
+#define BMS_SMARTBAT_ON 0
+#else
+#define BMS_SMARTBAT_ON 1
+#endif
+#endif
+// AquaMeter-Wasserzaehler (aquameter.pt, App "AquaMeter"): Nordic UART (6E400001…), Textzeilen. Das Geraet zaehlt
+// selbst (Tankinhalt, Durchfluss, Verbrauch heute) und schickt "v=2|Q|…"; Befehle FULL, ADJ, SET_MAX, SET_LOW.
+// Kurz verbinden wie die Akkus. BETA, UNGETESTET. Protokollwissen aus der App-Auswertung, docs/protokolle/aquameter.md.
+#ifndef BMS_AQUAMETER_ON
+#if PANEL_SATELLITE
+#define BMS_AQUAMETER_ON 0
+#else
+#define BMS_AQUAMETER_ON 1
+#endif
+#endif
+// WattCycle-Akkus (App "WattCycle", Name "WT…"/"XDZN…"): eigenes "WATT"-Protokoll auf FFF0 (Schreiben FFF2, Notify FFF1),
+// vorher "HiLink" an FFFA; Rahmen 7E/1E … CRC-16/Modbus 0D, Register 140 Werte, 141 Status/MOS/Alarme, 146 Produkt.
+// Nur lesen. BETA, UNGETESTET. Protokollwissen aus der App-Auswertung, docs/protokolle/wattcycle.md. Nicht im Mini-Display.
+#ifndef BMS_WATTCYCLE_ON
+#if PANEL_SATELLITE
+#define BMS_WATTCYCLE_ON 0
+#else
+#define BMS_WATTCYCLE_ON 1
+#endif
+#endif
+// Buettner-/Dometic-Energietechnik (MT-Serie, TEMPRA-Akku, SC-Laderegler, Netzlader, Wechselrichter) ueber den
+// "N-BUS" per Bluetooth: Telit Terminal I/O (Dienst FEFB, kreditbasiert). Dauerverbindung; ASCII-Befehle
+// (APP+AEN=<Token>, APP+NET, APP+RDN=1, Keepalive) und 8-Byte-Rahmen '#' Familie Unteradr. Typ + 4 Byte als Werte.
+// NUR LESEN – keine Schreibbefehle (Firmware/Netz/Grenzwerte bewusst weggelassen, Sicherheitsregel). BETA, UNGETESTET.
+// Protokollwissen aus der App-Auswertung (privat) und aiobmsble dometic_bms (Apache-2.0, eigene Umsetzung).
+#ifndef BMS_BUETTNER_ON
+#if PANEL_SATELLITE
+#define BMS_BUETTNER_ON 0
+#else
+#define BMS_BUETTNER_ON 1
+#endif
+#endif
+// CTEK Battery Sense (12-V-Batteriewaechter, Dienst 812CA8ED, Name "CTEK"): kurz verbinden, mit MD5(Salt + 16-Zeichen-
+// Aufkleber-Code) auf A1D67C01 freischalten, dann koppeln (Just Works) und Spannung (631994F8, 2 B LE /2048) sowie
+// Temperatur (B5634099, 1 B signed /2) lesen. Ladezustand grob aus der Spannung geschaetzt. NUR LESEN. BETA, UNGETESTET.
+// Protokollwissen/Salt aus dtech77pl/esphome-ctek-battery-sense (MIT) und Danw33/py-ctek-battery-sense (Apache-2.0),
+// eigene Umsetzung. docs/protokolle/ctek_battery_sense.md. Aufkleber-Code ins Feld "PIN".
+#ifndef BMS_CTEK_ON
+#if PANEL_SATELLITE
+#define BMS_CTEK_ON 0
+#else
+#define BMS_CTEK_ON 1
+#endif
+#endif
+// ECTIVE / Olys / Antarion Solar (MPPT-Laderegler DSC/SC Gen.1, App "ECTIVE Solar", Code com.xuaya.olyssolar):
+// TI-CC254x-Modul (Dienst FFF0 bzw. FFE0, Notify z. B. FFE1/FFF6). Dieselbe App-Familie deckt Olys MPPT5012A/5025A-
+// DUO-BT und Antarion MPPT BT 10/20/30 A mit ab. Das Datenmodell ist bekannt (PV/Batterie/Last/Historie), die
+// BYTE-POSITIONEN aber NICHT (kein oeffentliches Projekt). Darum NUR MITSCHNITT: alle Notify abonnieren, Kandidaten-
+// Kommandos 014B/024B (ASCII + Hex) senden und das Empfangene als Hex ins Debug-Log schreiben (-> PC-Werkzeug
+// ective_decode.py findet die Positionen aus dem Mitschnitt). KEIN Werte-Parser (nicht raten). BETA. Erkennung nur
+// ueber den beworbenen Namen "Solar regulator" oder von Hand. docs/protokolle/ective_solar.md.
+#ifndef BMS_ECTIVE_ON
+#if PANEL_SATELLITE
+#define BMS_ECTIVE_ON 0
+#else
+#define BMS_ECTIVE_ON 1
+#endif
+#endif
+// Enerdrive ePRO / TBS Dashboard Mobile (App "ePRO Battery Monitor", = TBS Electronics "Dashboard Mobile"):
+// zwei Wege. Weg A = BT-1-Schema wie Renogy (Dienst FFD0 Schreiben FFD1, FFF0 Notify FFF1) mit Modbus RTU,
+// Registerkarte wie SRNE/Rover -> TBS Omnicharge Solar ist bereits von unserem Renogy-Treiber abgedeckt
+// (einfach als "Renogy Laderegler" von Hand hinzufügen, kein eigener Treiber). Weg B = TBS-eigener Dienst
+// 65333333-… mit "DataDump"-Paketen (ePRO Plus, Expert Modular, Omnicharge2/DC über den QuickLink-Dongle).
+// Paketformat NICHT bekannt -> BMS_TBS ist NUR Weg B und NUR MITSCHNITT (alle Notify abonnieren, Empfang hex ins
+// Debug-Log). KEIN Werte-Parser. BETA. docs/protokolle/enerdrive_tbs.md. Erkennung nur über den TBS-Dienst oder von
+// Hand (FFD0/FFF0 wäre zu allgemein und würde mit Renogy kollidieren).
+#ifndef BMS_TBS_ON
+#if PANEL_SATELLITE
+#define BMS_TBS_ON 0
+#else
+#define BMS_TBS_ON 1
+#endif
+#endif
+// intAct Battery-Guard GL10 (App "Battery-Guard", com.habakom.intAct): reiner 6/12/24-V-Spannungssender, Name
+// "BLE-VoltageCheck", missbraucht den SIG-Dienst "Running Speed and Cadence" 1814 / Merkmal 2A53 (Notify):
+// Byte 1-2 = Spannung in mV (Little Endian). Kein Passwort, keine Befehle, nur lesen. BETA. Erkennung Service 1814
+// UND Name "BLE-VoltageCheck" (1814 nutzen auch echte Laufsensoren). docs/protokolle/intact_battery_guard.md.
+#ifndef BMS_INTACT_ON
+#if PANEL_SATELLITE
+#define BMS_INTACT_ON 0
+#else
+#define BMS_INTACT_ON 1
+#endif
+#endif
 // Liontron LiFePO4 mit EKOcast (Telink-Funkchip, Hersteller-ID 0x0211): Werte offen in Werbepaketen, keine Verbindung,
 // kein Passwort. BETA, ungetestet. Nach der Liontron-Doku "BLE ADV protocol" (2024) und dem Victron-Treiber von der
 // EKOcast-Seite (nur Protokollwissen, eigene Umsetzung). docs/protokolle/liontron_ekocast.md. Aeltere Liontron mit
@@ -159,6 +268,16 @@
 #define BMS_CANBAT_ON 1
 #endif
 #define BMS_CAN_KEY "can-pylontech-bus"   // Platzhalter statt MAC (17 Zeichen wie eine MAC-Adresse)
+// Büttner / Dometic TEMPRA-Akku am N-BUS-Kabel (LIN 19200, nur mithoeren ueber einen LIN-Transceiver). Die
+// Rahmen (nbus.cpp) tragen dieselben Datentyp-Codes wie der Bluetooth-Weg. Schalter in nbus.h (WITH_NBUS).
+#ifndef BMS_NBUS_ON
+#if PANEL_SATELLITE
+#define BMS_NBUS_ON 0
+#else
+#define BMS_NBUS_ON 1
+#endif
+#endif
+#define BMS_NBUS_KEY "nbus-tempra-akku1"   // Platzhalter statt MAC (17 Zeichen)
 // Akku am RS485-Kabel (Modus "Akku (BMS)" eines RS485-Anschlusses): ein Akku je Anschluss, Platzhalter
 // "rs485-batt-bus-01" bzw. "-02" statt MAC. Schalter BMS_RS485_ON in bms_wire.h. BETA, ungetestet.
 #define BMS_RS485_KEY_FMT "rs485-batt-bus-%02d"
@@ -204,7 +323,17 @@ enum BmsModel : uint8_t {
   BMS_ENGEL = 41,     // Engel MT35/MT45 (Kuehlbox, Dienst 0x1000)
   BMS_BERGER = 42,    // Berger-Akku, ASCII ":…~" (App "Berger"; nur von Hand zuzuordnen)
   BMS_RENOGY_PS = 43, // Renogy-Powerstation (BT-TH-… mit Modell RPS…-PCS-…: "Phoenix"; RNGRPS…: "PEX"), BETA
-  BMS_RENOGY_SHUNT500 = 44  // Renogy Smart Shunt 500 (RNGSHUNT500…, Modbus), BETA
+  BMS_RENOGY_SHUNT500 = 44, // Renogy Smart Shunt 500 (RNGSHUNT500…, Modbus), BETA
+  BMS_OFFGRIDTEC = 45, // Offgridtec / Topband (ASCII-Hex 'm'…0x03 auf FFE4, nur zuhoeren; nur von Hand zuzuordnen), BETA
+  BMS_SMARTBAT = 46,   // "SmartBat-A…"/"SmartBat-B…" (App "LiFePO4 Power"): XOR-Schluessel aus dem Namen, Register einzeln, BETA
+  BMS_WATTCYCLE = 47,  // WattCycle ("WT…"/"XDZN…", WATT-Protokoll auf FFF0, "HiLink" an FFFA), nur lesen, BETA
+  BMS_AQUAMETER = 48,  // AquaMeter-Wasserzaehler (Nordic UART, Textzeilen), Tank + Befehle, BETA
+  BMS_BUETTNER = 49,   // Buettner / Dometic ueber Bluetooth (Telit Terminal I/O FEFB, kreditbasiert), nur lesen, BETA
+  BMS_NBUS = 50,       // Buettner / Dometic TEMPRA-Akku am N-BUS-Kabel (LIN, nbus.cpp), nur mithoeren, BETA
+  BMS_CTEK = 51,       // CTEK Battery Sense (Dienst 812CA8ED, Unlock MD5(Salt+Code), Spannung/Temperatur), nur lesen, BETA
+  BMS_ECTIVE = 52,     // ECTIVE / Olys / Antarion Solar (Dienst 18F0, "OK" an 2AF1, 39-Ziffern-ASCII-Rahmen), nur lesen, BETA
+  BMS_TBS = 53,        // Enerdrive ePRO / TBS (QuickLink-Dienst 65333333-…, Weg B); Weg A = Renogy Laderegler. BETA
+  BMS_INTACT = 54      // intAct Battery-Guard GL10 ("BLE-VoltageCheck", Service 1814/2A53, nur Spannung), nur lesen, BETA
 };
 
 // Geraeteart (bestimmt die Kachel: Akku/Shunt = Batteriewaechter, sonst Solar, Ladebooster, Wechselrichter)
@@ -286,6 +415,9 @@ struct BmsInfo {
   // 4 Kraftstoff (-1 unbekannt), Modus 1..3 verschluesselt / 4 offen (0 unbekannt)
   float tank_l = NAN, tank_cap_l = NAN;
   int tank_kind = -1, sm_mode = 0;
+  // AquaMeter: Durchfluss l/min, Verbrauch heute/gestern l, Reserve-Schwelle l, Kalibrierung laeuft (-1 unbekannt)
+  float aq_flow = NAN, aq_today = NAN, aq_yest = NAN, aq_low = NAN;
+  int aq_cal = -1;
   // BTHome: Zustaende als Text ("Tür offen", "Bewegung", "Taster: kurz" …), "" = keine
   std::string note;
   // Dieselheizung: an -1/0/1, Schritt (0 bereit, 1 Selbsttest, 2 Zuendung, 3 laeuft, 4 kuehlt ab, 6 lueftet),
@@ -339,6 +471,9 @@ void bms_discovery_start();                           // 60 s aktiv suchen
 bool bms_discovery_running();
 std::vector<BmsFound> bms_found();
 std::vector<BmsSeen> bms_seen();                      // nicht zugeordnete Geraete der letzten Suche
+// Dieses Geraet gehoert einem anderen Modul (z. B. Rotarex-DIMES-Gassensor): steht es hier faelschlich als
+// Bluetooth-Geraet, wird es nicht mehr verbunden und bekommt einen Hinweis als Status.
+void bms_note_foreign(const std::string &mac);
 std::string bms_add(const std::string &mac, uint8_t addr_type, const std::string &name, BmsModel model,
                     int capacity_ah = 0, int cells = 0);   // "" = ok
 bool bms_want_poll();                                 // Power Quarry: Abfrage faellig (Scan-Task)
@@ -353,6 +488,12 @@ bool bms_set_usb(const std::string &mac, bool on);               // Power Statio
 bool bms_heater_cmd(const std::string &mac, int what, int value);
 // Kuehlbox: what 0 = ein/aus (value 1/0), 1 = Soll Zone 1 (°C), 2 = Soll Zone 2 (°C)
 bool bms_fridge_cmd(const std::string &mac, int what, int value);
+// AquaMeter: how "fill" = Tank voll, "add" = v l nachgefuellt, "setl" = Inhalt v l, "size" = Tankgroesse v l,
+// "low" = Reserve-Schwelle v l. Wird bei der naechsten (sofortigen) Verbindung gesendet.
+bool bms_water_cmd(const std::string &mac, const char *how, float v);
+// AquaMeter-Werte als Kacheln "satio:AquaMeter/analog<idx>": zugehoeriger Geraeteschluessel "bms:<mac>" ("" = keiner)
+#define AQ_SAT_ID "AquaMeter"
+std::string bms_aq_point_key(uint8_t idx);
 // EcoFlow: Benutzer-ID des Kontos (fuer die Anmeldung an der Power Station). Anmeldung holt sie per HTTPS.
 bool bms_ef_uid_set();
 std::string bms_ef_uid_hint();                        // "…1234" (nur die letzten Stellen)
@@ -381,4 +522,6 @@ inline bool bms_set_output(const std::string &, bool, bool) { return false; }
 inline bool bms_set_usb(const std::string &, bool) { return false; }
 inline bool bms_heater_cmd(const std::string &, int, int) { return false; }
 inline bool bms_fridge_cmd(const std::string &, int, int) { return false; }
+inline bool bms_water_cmd(const std::string &, const char *, float) { return false; }
+inline std::string bms_aq_point_key(uint8_t) { return ""; }
 #endif

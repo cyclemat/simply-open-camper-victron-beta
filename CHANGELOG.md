@@ -2,6 +2,30 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.53 – 2026-12-20
+
+CYD 2,8" mit Firmware 0.2.53 (Stand Simple Open Camper 0.2.53). Das Waveshare 7" bleibt auf 0.2.11.
+Großer Sprung von 0.2.35: Die Firmware ist bei uns gebaut, aber **an keinem CYD getestet** – Rückmeldungen willkommen.
+Die bisherige Fassung liegt unter `release/vorher/`.
+
+**Behoben**
+- 🐞 **Debug-Log legte das Display lahm** (Issue #12) *(Ursache vermutet, am Gerät nicht nachgestellt)*: Ohne
+  Speicherkarte sammelte das Log bis zu 16 KB im ohnehin knappen Arbeitsspeicher – danach war das Gerät im WLAN
+  nicht mehr erreichbar. Jetzt höchstens 2 KB. Eine Speicherkarte ist **nicht nötig**: Das Log lässt sich in der
+  Weboberfläche ansehen und herunterladen.
+- 🔵 **Shelly per Bluetooth** (Issue #15) *(Beta)*: Scheitert die Verbindung, obwohl der Shelly gerade gesendet hat,
+  versucht es das Display sofort ein zweites Mal. Das Debug-Log nennt jetzt den genauen Fehler, die Dauer und das
+  letzte Signal.
+- 📡 **Victron-Geräte „kein Empfang“ nach einigen Minuten**: Der Wächter des Bluetooth-Filters schaltet jetzt auch ab,
+  wenn ein kurz vorher gehörtes Gerät verstummt.
+- 🧾 **Debug-Log** verliert beim Start keine Zeichen mehr und zeigt nach einem Absturz die Absturzstelle.
+
+**Verbessert**
+- 🔌 **Cerbo GX / Venus OS**: Reicht der Speicher für die Verbindung nicht, meldet das Display das klar und versucht
+  es nach einer Minute erneut, statt stumm zu bleiben.
+- ⛽ **Gasflaschen-Sensor Rotarex DIMES** *(Beta, an keinem Sensor getestet)* wird in der Suche der Gas-/Tanksensoren
+  erkannt.
+
 ## 0.2.35 – 2026-12-10
 
 CYD 2,8" mit Firmware 0.2.35 (Stand Simple Open Camper 0.2.35). Das Waveshare 7" bleibt auf 0.2.11.

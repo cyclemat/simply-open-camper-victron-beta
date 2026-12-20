@@ -40,6 +40,7 @@ struct Dev {
   std::vector<ShbSensor> sens;
   std::vector<Cmd> cmds;
   uint32_t last_ok = 0, next_poll = 0;
+  uint32_t adv_ms = 0;   // zuletzt ein Funkpaket gesehen (0 = seit dem Start nicht)
   int rssi = 0;
   uint8_t fails = 0;
 };
@@ -551,6 +552,7 @@ bool shb_on_adv(const NimBLEAdvertisedDevice *dev) {
   if (Dev *d = find(mac)) {
     d->type = dev->getAddress().getType();
     d->rssi = dev->getRSSI();
+    d->adv_ms = millis() ? millis() : 1;
     used = true;
   }
   if (s_search_until) {
@@ -617,7 +619,17 @@ void shb_connect_now() {
   }
   NimBLEClient *c = NimBLEDevice::createClient();
   c->setConnectTimeout(8000);
+  uint32_t t0 = millis();
   bool ok = c->connect(NimBLEAddress(job.mac, job.type), true);
+  int cerr = ok ? 0 : c->getLastError();
+  // Zweiter Versuch, wenn der Shelly gerade eben noch gesendet hat (Verbindungsaufbau geht bei schwachem Signal oder
+  // vollem Funk oefter beim ersten Mal schief)
+  if (!ok && job.adv_ms && millis() - job.adv_ms < 15000) {
+    delay(300);
+    ok = c->connect(NimBLEAddress(job.mac, job.type), true);
+    if (!ok) cerr = c->getLastError();
+  }
+  uint32_t conn_ms = millis() - t0;
   std::string err, model = job.model;
   bool auth_needed = false, info_ok = job.info_done;
   std::vector<ShbChannel> ch;
@@ -645,6 +657,14 @@ void shb_connect_now() {
     c->disconnect();
   } else {
     err = tr("nicht erreichbar – in Reichweite? Bluetooth am Shelly an?");
+    // Fuer die Fehlersuche (Debug-Log): Fehlercode von NimBLE, Adresstyp, letztes Funkpaket
+    int32_t seen = job.adv_ms ? (int32_t)((millis() - job.adv_ms) / 1000) : -1;
+    log_w("Shelly-BT %s: Verbindung fehlgeschlagen, NimBLE-Fehler %d nach %u ms, Adresstyp %u, %s", job.mac.c_str(), cerr,
+          (unsigned)conn_ms, (unsigned)job.type,
+          seen < 0 ? "seit dem Start kein Funkpaket gesehen"
+                   : (std::string("zuletzt gesehen vor ") + std::to_string(seen) + " s mit " + std::to_string(job.rssi) + " dBm").c_str());
+    if (seen < 0) err = tr("seit dem Start kein Bluetooth-Signal vom Shelly empfangen – Bluetooth am Shelly an, in Reichweite?");
+    else err += " (" + std::string(tr("Signal")) + " " + std::to_string(job.rssi) + " dBm, " + tr("Fehler") + " " + std::to_string(cerr) + ")";
   }
   NimBLEDevice::deleteClient(c);
   Lock l;

@@ -1,5 +1,8 @@
 // Akkus mit BMS per Bluetooth – siehe bms.h
 #include "bms.h"
+#if BMS_AUTOTERM_ON
+#include "autoterm_proto.h"
+#endif
 // Abgeschaltete Akku-Typen (BMS_*_ON = 0) lassen ihre Hilfsfunktionen ungenutzt zurueck – das ist gewollt
 #pragma GCC diagnostic ignored "-Wunused-function"
 
@@ -61,6 +64,16 @@ const char *bms_model_text(BmsModel m) {
     case BMS_CFX: return "Dometic CFX";
     case BMS_ENGEL: return "Engel";
     case BMS_BERGER: return "Berger (ASCII)";
+    case BMS_OFFGRIDTEC: return "Offgridtec / Topband";
+    case BMS_SMARTBAT: return "SmartBat";
+    case BMS_WATTCYCLE: return "WattCycle";
+    case BMS_AQUAMETER: return "AquaMeter";
+    case BMS_BUETTNER: return "Büttner / Dometic (Bluetooth)";
+    case BMS_NBUS: return "Büttner / Dometic (N-BUS-Kabel)";
+    case BMS_CTEK: return "CTEK Battery Sense";
+    case BMS_INTACT: return "intAct Battery-Guard";
+    case BMS_ECTIVE: return "ECTIVE / Olys / Antarion Solar";
+    case BMS_TBS: return "Enerdrive / TBS Dashboard";
     case BMS_INDUS: return "Thetford iNDUS";
     case BMS_LIONTRON: return "Liontron EKOcast";
     case BMS_CANBAT: return "Akku am CAN-Bus";
@@ -83,6 +96,7 @@ BmsCat bms_cat_of(BmsModel m) {
 BmsDev bms_dev_of(BmsModel m) {
   switch (m) {
     case BMS_RENOGY_BT:   // noch nicht erkannt: meist ein Laderegler
+    case BMS_ECTIVE:      // ECTIVE/Olys/Antarion = MPPT-Solarladeregler
     case BMS_RENOGY_SOLAR: return BMS_DEV_SOLAR;
     case BMS_RENOGY_DCC: return BMS_DEV_DCDC;
     case BMS_RENOGY_INV: return BMS_DEV_INVERTER;
@@ -101,6 +115,7 @@ BmsDev bms_dev_of(BmsModel m) {
     case BMS_SS_TANK:
     case BMS_INDUS:
     case BMS_SIMARINE: return BMS_DEV_TANK;
+    case BMS_AQUAMETER: return BMS_DEV_TANK;
     case BMS_RUUVI:
     case BMS_SWITCHBOT:
     case BMS_BTHOME: return BMS_DEV_CLIMATE;
@@ -130,10 +145,15 @@ BmsDev bms_dev_of(BmsModel m) {
 #include "victron.h"   // victron_state_text (Ladephase der Renogy-Geraete)
 #include "can.h"       // CAN-Akku (Pylontech-Protokoll)
 #include "rs485.h"     // Akku am RS485-Kabel
+#include "nbus.h"      // Büttner / Dometic N-BUS (LIN-Kabel, passiv mitlesen)
+#include "mbedtls/md5.h"   // CTEK Battery Sense: Freischalt-Hash
 #include "bms_wire.h"
 #include "dbglog.h"   // dbglog_on(): ausfuehrliches Protokoll nur bei eingeschaltetem Debug-Log
 #include "i18n/i18n.h"   // tr(), UI_DECIMAL_COMMA
 #if !PANEL_SATELLITE
+#if BMS_AQUAMETER_ON
+#include "pt_ext.h"   // AquaMeter-Werte als eigene Kacheln
+#endif
 #include "panelsat.h"   // Geraete an Satelliten: bms_list/bms_get mischen sie ein, Befehle gehen dorthin
 #define BMS_REMOTE 1
 #else
@@ -161,6 +181,7 @@ const uint32_t SB2_POLL_MS = 10000;
 // ---------------------------------------------------------------- Power Quarry (App "Power Quarry" 3.5.2, CBT-BMS)
 // Schreiben 0xFFE5/0xFFE9 (ohne Antwort, 20-Byte-Stuecke, 30 ms Abstand), Empfang 0xFFE0/0xFFE4 (Notify).
 // Kein Pairing. Nur Messwert-Abfragen, keine Parameter-Befehle.
+const uint32_t AQ_FLOW_POLL_MS = 5000;   // AquaMeter, solange Wasser laeuft (Durchfluss > 0)
 const uint32_t PQ_POLL_MS = 20000;   // Spannung/Strom; Ladezustand und Seltenes jede 3. Abfrage (1 min)
 struct PqProduct {
   const char *code, *name;
@@ -242,6 +263,7 @@ struct Bat {
   uint8_t flags = 0;
   std::string model_text, serial, firmware, status = "Warte …";
   bool remove = false;
+  bool foreign = false;   // gehoert einem anderen Modul (Rotarex-Gassensor): nie verbinden, siehe bms_note_foreign
   // Power Quarry
   int cap_ah = 0;
   uint8_t cells = 4;
@@ -305,16 +327,38 @@ struct Bat {
   // Abgefragte Akkus (Power Quarry, Bulltron) nur kurz verbinden: verbinden, abfragen, trennen. Die Dauer-
   // verbindung riss beim Power Quarry immer nach ~13 s ab ("Grund 520", Funkverbindung verloren).
   bool polled() const {   // nach der Abfrage trennen (nicht: Dauerverbindungen)
-    return model != BMS_SUPERB && model != BMS_UNKNOWN && model != BMS_CFX && !adv_only() && !is_anker(model) &&
-           !is_ecoflow(model);
+    return model != BMS_SUPERB && model != BMS_UNKNOWN && model != BMS_CFX && model != BMS_BUETTNER && !adv_only() &&
+           !is_anker(model) && !is_ecoflow(model);
   }
   bool adv_only() const {   // nur Werbepakete (Ruuvi, SwitchBot, Liontron …), nie verbinden
     return model == BMS_RUUVI || model == BMS_SWITCHBOT || model == BMS_SIMARINE || model == BMS_BTHOME ||
-           model == BMS_LIONTRON || model == BMS_CANBAT || model == BMS_RS485;
+           model == BMS_LIONTRON || model == BMS_CANBAT || model == BMS_RS485 || model == BMS_NBUS;
   }
-  bool wired() const { return model == BMS_CANBAT || model == BMS_RS485; }   // Kabel statt Funk: braucht keinen Bluetooth-Scan
+  bool wired() const { return model == BMS_CANBAT || model == BMS_RS485 || model == BMS_NBUS; }   // Kabel statt Funk: braucht keinen Bluetooth-Scan
   int8_t daly_x81 = -1;    // Daly: -1 noch unbekannt, 0 Protokoll D2, 1 Protokoll 0x81 (Antwort 0x51)
   int jk_sw = -1;          // JK: Firmware-Hauptversion (ab 11 Aufbau 32S)
+  // WattCycle: Schreibart, auf die der Akku geantwortet hat (-1 noch unbekannt; Bit 0 Kopf 1E statt 7E, Bit 1 Pruefsumme
+  // Low-Byte zuerst), neues Framing (FLAG 01 + INFO-Block; -1 unbekannt), Produktinfo schon gelesen
+  int8_t wc_mode = -1, wc_new = -1;
+  bool wc_info = false;
+  // AquaMeter: Werte der letzten Statuszeile, Befehle fuer die naechste Verbindung, letzter Verlaufsabruf
+  float aq_cur = NAN, aq_max = NAN, aq_low = NAN, aq_flow = NAN, aq_today = NAN, aq_yest = NAN;
+  int8_t aq_cal = -1;
+  uint32_t aq_hist_ms = 0;
+  std::vector<std::string> aq_cmds;
+  // Büttner / Dometic N-BUS (Telit Terminal I/O): Dauerverbindung, Zustandsautomat. Schreibkanaele 0003 (Kredite)
+  // und 0009 (MTU) zusaetzlich zu b.wr (0001). Auswertung im Notify-Callback, Schreiben im Poll (BLE-Task).
+  NimBLERemoteCharacteristic *bu_crd = nullptr, *bu_mtu = nullptr;
+  uint8_t bu_st = 0;          // 0 MTU/Kredite, 1 AEN senden, 2 auf MST+AEN warten, 3 NET senden, 4 RDN senden, 5 laeuft
+  uint8_t bu_auth = 0;        // vom Callback: 0 offen, 1 MST+AEN (ok), 2 MST+ANE (abgelehnt), 3 MST+WAI (warten)
+  uint8_t bu_aen = 0;         // AEN-Versuche (nach 6 ohne Antwort trennen)
+  uint16_t bu_mtuval = 0;     // vom Geraet gemeldete UART-MTU (000A), 0 = noch keine
+  bool bu_mtu_echo = false;   // MTU muss noch auf 0009 zurueckgeschrieben werden
+  bool bu_bye = false;        // Geraet hat mit "+++" getrennt
+  int16_t bu_tx = 0;          // Kredite vom Geraet (wir duerfen so viele Pakete senden)
+  int16_t bu_rxc = 0;         // Kredite, die wir dem Geraet gegeben haben (Rest); <=32 -> auf 255 auffuellen
+  uint32_t bu_t0 = 0, bu_ka = 0;   // Zeitmarke der Phase, letzter Keepalive
+  bool bu_t14 = false;        // Typ 14 (Live-Temperatur) gesehen -> den traegen Wert aus Typ 0C nicht mehr nehmen
   std::string eco_a1, eco_a2;   // Eco-Worthy: letzte Rahmen A1/A2 (je ein Notify)
   uint8_t rid = 0;              // Renogy: Modbus-Adresse, die geantwortet hat (0 = noch unbekannt)
   Extra ex;                     // Renogy-Geraete, Power Stations
@@ -390,6 +434,14 @@ static Bat *find_mac(const std::string &mac) {
 
 static void set_status(Bat &b, const char *s) {
   b.status = s;
+  s_ver++;
+}
+
+// Lock halten. Falsch zugeordnetes fremdes Geraet stilllegen: kein Verbindungsaufbau mehr, Hinweis als Status.
+static void mark_foreign(Bat &b) {
+  b.foreign = true;
+  b.status = "Das ist ein Rotarex-DIMES-Gassensor – hier entfernen und unter Gas einrichten";
+  logf("%s: Rotarex-DIMES-Gassensor, wird hier nicht verbunden – entfernen und unter Gas einrichten", b.name.c_str());
   s_ver++;
 }
 
@@ -790,6 +842,121 @@ static bool berger_frame(const std::string &rx, std::string &out) {
   return true;
 }
 
+#if BMS_OFFGRIDTEC_ON || BMS_SMARTBAT_ON
+static int ogt_hex(char c) {   // ein Hex-Zeichen (gross oder klein), sonst -1
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+#endif
+#if BMS_OFFGRIDTEC_ON
+// Offgridtec / Topband (BETA): Rahmen 121 Byte = 'm' (0x6D) · 108 Hex-Zeichen (54 Byte Nutzdaten) · 4 Hex-Zeichen
+// Pruefsumme (Summe der 54 Bytes, 16 Bit, Big-Endian) · 7 Zeichen ungenutzt · 0x03. Liefert die 54 Nutzdaten-Bytes.
+// Die App liest nur Grossbuchstaben; wir nehmen auch Kleinbuchstaben. Das Endzeichen pruefen wir nicht (die
+// Pruefsumme reicht), damit ein abweichendes Ende den Rahmen nicht verwirft.
+static bool ogt_frame(const std::string &rx, std::string &out) {
+  for (size_t a = rx.find('m'); a != std::string::npos && a + 113 <= rx.size(); a = rx.find('m', a + 1)) {
+    std::string p;
+    unsigned sum = 0;
+    bool good = true;
+    for (size_t k = 0; k < 54 && good; k++) {
+      int h = ogt_hex(rx[a + 1 + 2 * k]), l = ogt_hex(rx[a + 2 + 2 * k]);
+      if (h < 0 || l < 0) good = false;
+      else {
+        p.push_back((char)(h << 4 | l));
+        sum += (unsigned)(h << 4 | l);
+      }
+    }
+    if (!good) continue;
+    unsigned cs = 0;
+    for (size_t k = 0; k < 4 && good; k++) {
+      int x = ogt_hex(rx[a + 109 + k]);
+      if (x < 0) good = false;
+      else cs = cs << 4 | (unsigned)x;
+    }
+    if (!good || (sum & 0xFFFF) != cs) continue;
+    out = p;
+    return true;
+  }
+  return false;
+}
+#endif
+
+#if BMS_SMARTBAT_ON
+// SmartBat (BETA): Schluessel aus den letzten 6 Zeichen des Namens ("B04711"): Ziffern dezimal -> Hex (mind. 4 Stellen),
+// je Hex-Ziffer Wert aus der Tabelle summieren, + 5 (Typ A) bzw. + 8 (sonst). Ohne "smartbat-a/-b" im Namen: 0.
+static std::string sb_lower(std::string s) {
+  for (auto &ch : s) ch = (char)tolower((unsigned char)ch);
+  return s;
+}
+static uint8_t sb_key(std::string name) {
+  while (!name.empty() && (name.back() == ' ' || name.back() == 0)) name.pop_back();
+  std::string ln = sb_lower(name);
+  if ((ln.find("smartbat-a") == std::string::npos && ln.find("smartbat-b") == std::string::npos) || name.size() < 6) return 0;
+  static const uint8_t T[16] = {2, 5, 4, 3, 1, 4, 1, 6, 8, 3, 7, 2, 5, 8, 9, 3};
+  std::string tail = name.substr(name.size() - 6);
+  char hex[16];
+  snprintf(hex, sizeof(hex), "%04lx", strtoul(tail.c_str() + 1, nullptr, 10));
+  int sum = 0;
+  for (const char *p = hex; *p; p++) sum += T[(isdigit((unsigned char)*p) ? *p - '0' : *p - 'a' + 10) & 0x0F];
+  return (uint8_t)(sum + (toupper((unsigned char)tail[0]) == 'A' ? 5 : 8));
+}
+static uint8_t s_sb_key = 0, s_sb_n = 2;   // Schluessel und erwartete Datenbytes der laufenden Anfrage
+// Antwort "+RD,<Reg><Daten-Hex>" (nach XOR) zum Register reg; "ERR" = Register unbekannt -> true mit leerem out
+static bool sb_frame(const std::string &rx, uint8_t reg, std::string &out) {
+  std::string s = rx;
+  for (auto &ch : s) ch = (char)(ch ^ s_sb_key);
+  if (s.find("ERR") != std::string::npos || s.find("err") != std::string::npos) {
+    out.clear();
+    return true;
+  }
+  auto hx = [&](size_t i) -> int {
+    int h = ogt_hex(s[i]), l = ogt_hex(s[i + 1]);
+    return h < 0 || l < 0 ? -1 : h << 4 | l;
+  };
+  for (size_t a = s.find("+RD,"); a != std::string::npos; a = s.find("+RD,", a + 1)) {
+    if (a + 6 + 2 * (size_t)s_sb_n > s.size()) return false;   // noch nicht alles da
+    if (hx(a + 4) != reg) continue;
+    std::string d;
+    for (size_t k = 0; k < s_sb_n; k++) {
+      int v = hx(a + 6 + 2 * k);
+      if (v < 0) break;
+      d.push_back((char)v);
+    }
+    if (d.empty()) continue;
+    out = d;
+    return true;
+  }
+  return false;
+}
+#endif
+
+#if BMS_WATTCYCLE_ON
+// WattCycle-App: zeigt nur Namen "WT…", "XDZN…" (dazu "DH…", "60…", "JDY…" fuer ihre JBD-/JK-/JDY-Akkus). Herstellerdaten:
+// 14 Byte = MAC(6) · Kennung Big-Endian (57 54 = WattCycle, 20 00 = JBD) · Version · Verschluesselung · Geraeteart · SoC …;
+// oder Kennung 0x5754 vorn ("54 57") mit Hinweis-Byte 1 WATT, 2 JBD, 3 JK, 4 PACE. un = Name in Grossbuchstaben.
+// Liefert BMS_WATTCYCLE, BMS_JBD, BMS_JK oder BMS_UNKNOWN.
+static BmsModel wc_detect(const std::string &un, const std::string &md, bool ff00) {
+  bool wt = un.rfind("WT", 0) == 0 && un.rfind("WT-", 0) != 0;   // "WT-…" = Alpicool-Kuehlbox
+  bool xdzn = un.rfind("XDZN", 0) == 0;
+  const uint8_t *m = (const uint8_t *)md.data();
+  if (md.size() == 14 && m[6] == 0x57 && m[7] == 0x54) return BMS_WATTCYCLE;
+  if (md.size() == 14 && m[6] == 0x20 && m[7] == 0x00 && (wt || un.rfind("DH", 0) == 0)) return BMS_JBD;
+  if (md.size() >= 4 && m[0] == 0x54 && m[1] == 0x57) {
+    uint8_t h = (m[2] ? m[2] : m[3]) & 0x0F;
+    if (h == 1) return BMS_WATTCYCLE;
+    if (h == 2) return BMS_JBD;
+    if (h == 3) return BMS_JK;
+    if (h == 4) return BMS_UNKNOWN;   // PACE: nicht eingebaut
+    return wt || xdzn ? BMS_WATTCYCLE : BMS_UNKNOWN;
+  }
+  if (xdzn) return BMS_WATTCYCLE;
+  if (wt && !ff00) return BMS_WATTCYCLE;   // mit Dienst FF00 = JBD-BMS (erkennt die JBD-Pruefung weiter unten)
+  return BMS_UNKNOWN;
+}
+#endif
+
 // ASCII: "~" … "\r", Pruefsumme und Laenge pruefen, INFO als Bytes
 static bool pq_ascii_frame(const std::string &rx, std::string &info) {
   size_t a = rx.find('~');
@@ -893,10 +1060,38 @@ static bool ant_frame(const std::string &rx, std::string &data) {
   return false;
 }
 
+#if BMS_WATTCYCLE_ON
+// WattCycle "WATT" (BETA): Antwort HEAD (7E/1E) VERSION ADDR FUNC REG(2) LEN(2) DATEN CRC(2) 0D, Laenge = LEN + 11, alles
+// Big-Endian. CRC-16/Modbus ueber alles vor der Pruefsumme – die App haengt sie mit dem High-Byte zuerst an, ein am Akku
+// getestetes ESPHome-Projekt mit dem Low-Byte zuerst: beides annehmen. FUNC 0x86 = Fehler -> true mit leerem out.
+static uint16_t s_wc_reg = 140;   // erwartetes Register der laufenden Anfrage
+static uint8_t s_wc_ver = 0;      // VERSION-Byte der letzten Antwort (Register 30: neues Framing ab 1)
+static bool wc_frame(const std::string &rx, std::string &out) {
+  const uint8_t *b = (const uint8_t *)rx.data();
+  size_t n = rx.size();
+  for (size_t i = 0; i + 8 <= n; i++) {
+    if ((b[i] != 0x7E && b[i] != 0x1E) || (b[i + 3] != 0x03 && b[i + 3] != 0x86)) continue;
+    if ((uint16_t)(b[i + 4] << 8 | b[i + 5]) != s_wc_reg) continue;
+    size_t len = (size_t)b[i + 6] << 8 | b[i + 7], total = len + 11;
+    if (len > 500) continue;
+    if (i + total > n) return false;   // noch nicht alles da (Antwort kommt in mehreren Notify-Paketen)
+    if (b[i + total - 1] != 0x0D) continue;
+    uint16_t c = mb_crc(b + i, total - 3);
+    uint8_t h = b[i + total - 3], l = b[i + total - 2];
+    if (!((h == (c >> 8) && l == (c & 0xFF)) || (h == (c & 0xFF) && l == (c >> 8)))) continue;
+    s_wc_ver = b[i + 1];
+    if (b[i + 3] == 0x86) out.clear();
+    else out.assign((const char *)b + i + 8, len);
+    return true;
+  }
+  return false;
+}
+#endif
+
 // Anfrage senden, auf passende Antwort warten (Puffer gehoert dem Akku, gefuellt per Notify).
 // kind: 0 Power Quarry binaer (cmd = Befehl), 1 Power Quarry ASCII, 2 Modbus (cmd = erwartete Datenlaenge),
 //       3 JBD (cmd), 4 JK (Zelldaten-Rahmen), 5 LiTime (Antwort ab cmd*2 Byte, dann kurz ruhig), 7 ANT,
-//       8 Berger ASCII (":0154…~")
+//       8 Berger ASCII (":0154…~"), 9 SmartBat, 10 WattCycle (Register in s_wc_reg)
 static bool pq_ask(const std::string &mac, NimBLERemoteCharacteristic *wr, const uint8_t *req, size_t n, int kind,
                    uint8_t cmd, std::string &out, uint32_t timeout_ms) {
   {
@@ -929,6 +1124,12 @@ static bool pq_ask(const std::string &mac, NimBLERemoteCharacteristic *wr, const
       case 4: got = jk_frame(b->rx, out); break;
       case 7: got = ant_frame(b->rx, out); break;
       case 8: got = berger_frame(b->rx, out); break;
+#if BMS_SMARTBAT_ON
+      case 9: got = sb_frame(b->rx, cmd, out); break;
+#endif
+#if BMS_WATTCYCLE_ON
+      case 10: got = wc_frame(b->rx, out); break;
+#endif
       case 5: {   // LiTime: kein Rahmen, feste Laenge – warten bis genug da ist und 150 ms nichts mehr kommt
         static size_t last_n = 0;
         static uint32_t last_ms = 0;
@@ -1160,6 +1361,27 @@ static bool berger_connect(Bat &b, NimBLEClient *c) {
 }
 #endif
 
+#if BMS_AQUAMETER_ON
+// AquaMeter: Nordic UART – Notify 6E400003, Schreiben 6E400002 (ohne Bestaetigung). Kein Koppeln, kein Passwort.
+static bool aq_connect(Bat &b, NimBLEClient *c) {
+  NimBLERemoteService *svc = c->getService(NimBLEUUID("6e400001-b5a3-f393-e0a9-e50e24dcca9e"));
+  NimBLERemoteCharacteristic *nt = svc ? svc->getCharacteristic(NimBLEUUID("6e400003-b5a3-f393-e0a9-e50e24dcca9e")) : nullptr;
+  NimBLERemoteCharacteristic *wr = svc ? svc->getCharacteristic(NimBLEUUID("6e400002-b5a3-f393-e0a9-e50e24dcca9e")) : nullptr;
+  if (!nt || !wr) {
+    logf("%s: AquaMeter-Dienst 6E400001 (Nordic UART) fehlt", b.name.c_str());
+    return false;
+  }
+  std::string mac = b.mac;
+  if (!nt->subscribe(true, [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true))
+    return false;
+  b.wr = wr;
+  b.wr_resp = !wr->canWriteNoResponse() && wr->canWrite();
+  b.next_poll = millis() + 300;
+  if (!b.has) logf("%s: verbunden (AquaMeter)", b.name.c_str());
+  return true;
+}
+#endif
+
 static bool jk_connect(Bat &b, NimBLEClient *c) {
   if (generic_connect(b, c, 0xFFE0, 0xFFE1, 0xFFE1, "JK02")) return true;
   logf("%s: JK-Dienst FFE0/FFE1 fehlt", b.name.c_str());
@@ -1296,6 +1518,29 @@ static bool ss_connect(Bat &b, NimBLEClient *c) {
 // Dieselheizung: Vevor/Hcalory FFE0 (FFE1 Notify+Schreiben, manche Notify FFE2), sonst HeaterCC/AirHeater FFF0
 // (Notify FFF1, Schreiben FFF2). Variante steht danach in b.hv (1 Vevor, 2 ABBA; 3 = V2.1, erkannt in heater_poll).
 static bool heater_connect(Bat &b, NimBLEClient *c) {
+#if BMS_AUTOTERM_ON
+  // Autoterm-Bluetooth-Adapter (ST BlueNRG "Serial Port over BLE"): Merkmale nach Eigenschaften waehlen
+  if (NimBLERemoteService *svc = c->getService(NimBLEUUID(ATP_BLE_SVC))) {
+    NimBLERemoteCharacteristic *nt = nullptr, *wr = nullptr;
+    for (auto *ch : svc->getCharacteristics(true)) {
+      if (!nt && (ch->canNotify() || ch->canIndicate())) nt = ch;
+      if (!wr && (ch->canWrite() || ch->canWriteNoResponse())) wr = ch;
+    }
+    std::string mac = b.mac;
+    if (!nt || !wr ||
+        !nt->subscribe(nt->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true)) {
+      logf("%s: Autoterm-Adapter – Merkmale fehlen bzw. Notify nicht abonnierbar", b.name.c_str());
+      return false;
+    }
+    b.wr = wr;
+    b.wr_resp = !wr->canWriteNoResponse() && wr->canWrite();
+    b.hv = 5;
+    b.model_text = "Autoterm (Bluetooth-Adapter)";
+    b.next_poll = millis() + 300;
+    if (!b.has) logf("%s: verbunden (Autoterm-Bluetooth-Adapter)", b.name.c_str());
+    return true;
+  }
+#endif
   if (generic_connect(b, c, 0xFFE0, 0xFFE1, 0xFFE1, "Dieselheizung FFE0") ||
       generic_connect(b, c, 0xFFE0, 0xFFE2, 0xFFE1, "Dieselheizung FFE0/FFE2")) {
     if (b.hv != 3) b.hv = 1;   // schon als V2.1 erkannt: dabei bleiben
@@ -1533,6 +1778,209 @@ static bool bt_connect(Bat &b, NimBLEClient *c) {
   return true;
 }
 
+#if BMS_WATTCYCLE_ON
+// WattCycle: Dienst FFF0, Antworten FFF1 (Notify), Anfragen FFF2. Vorher wie die App "HiLink" an FFFA schreiben (die App
+// sucht FFFA in allen Diensten; mit Bestaetigung, sonst ohne). Keine Kopplung, kein Passwort.
+static bool wc_connect(Bat &b, NimBLEClient *c) {
+  // erst alle Dienste einlesen (getServices(true) loescht vorher geholte Zeiger), dann FFF0 und FFFA suchen
+  NimBLERemoteCharacteristic *au = nullptr;
+  for (auto *s : c->getServices(true))
+    if (!au) au = s->getCharacteristic(NimBLEUUID((uint16_t)0xFFFA));
+  NimBLERemoteService *svc = c->getService(NimBLEUUID((uint16_t)0xFFF0));
+  NimBLERemoteCharacteristic *nt = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0xFFF1)) : nullptr;
+  NimBLERemoteCharacteristic *wr = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0xFFF2)) : nullptr;
+  if (!nt || !wr) {
+    bool ff00 = c->getService(NimBLEUUID((uint16_t)0xFF00)) != nullptr;
+    logf("%s: WattCycle-Dienst FFF0 mit FFF1/FFF2 fehlt%s", b.name.c_str(),
+         ff00 ? " – Dienst FF00 vorhanden: bitte von Hand als JBD zuordnen" : "");
+    return false;
+  }
+  std::string mac = b.mac;
+  if (!nt->subscribe(true, [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true)) {
+    logf("%s: Notify auf FFF1 nicht abonnierbar", b.name.c_str());
+    return false;
+  }
+  static const uint8_t HILINK[6] = {'H', 'i', 'L', 'i', 'n', 'k'};
+  if (au) {
+    bool sent = au->writeValue(HILINK, sizeof(HILINK), true) || au->writeValue(HILINK, sizeof(HILINK), false);
+    if (!b.has || !sent) logf("%s: Freischalten (\"HiLink\" an FFFA) %s", b.name.c_str(), sent ? "gesendet" : "fehlgeschlagen");
+  } else if (!b.has) {
+    logf("%s: FFFA fehlt – ohne Freischalten weiter", b.name.c_str());
+  }
+  delay(200);
+  b.wr = wr;
+  b.wr_resp = !wr->canWriteNoResponse() && wr->canWrite();   // die App schreibt ohne Bestaetigung
+  b.next_poll = millis() + 300;
+  if (!b.has) logf("%s: verbunden (WattCycle)", b.name.c_str());
+  return true;
+}
+#endif
+
+#if BMS_BUETTNER_ON
+// ---- Büttner / Dometic N-BUS über Bluetooth (Telit Terminal I/O, Dienst FEFB). NUR LESEN.
+// Protokollwissen aus der App-Auswertung (privat) und aiobmsble dometic_bms / MartinusTech / nbus-esp32 (eigene
+// Umsetzung, kein Code uebernommen). Ablauf: MTU zuruecksetzen + Kredite geben -> nach 700 ms APP+AEN=<Token> ->
+// MST+AEN -> APP+NET -> APP+RDN=1 -> alle 8 s APP+NET. Werte als 8-Byte-Rahmen '#' Familie 85 (TEMPRA-Akku).
+// Gefaehrliche Schreibbefehle (PWR=, IMP= B0/B2/B4/B5, RFT/EFL/STP/TFR=/DGR=/RPA) sind bewusst NICHT eingebaut.
+// Basis-UUID des Terminal-I/O-Profils: 0000xxxx-0000-1000-8000-008025000000
+static NimBLEUUID bu_uuid(uint16_t x) {
+  char s[37];
+  snprintf(s, sizeof(s), "0000%04x-0000-1000-8000-008025000000", x);
+  return NimBLEUUID(s);
+}
+static const uint32_t BU_POLL_MS = 1000;   // Zustandsautomat/Keepalive-Takt (feiner ueber bu_t0)
+#endif   // BMS_BUETTNER_ON – reiner Bluetooth-Teil
+
+// Die Familie-85-Auswertung teilen sich Bluetooth- und Kabel-Weg (N-BUS). Darum auch dann bauen, wenn nur der N-BUS an ist.
+#if BMS_BUETTNER_ON || (WITH_NBUS && BMS_NBUS_ON)
+// Ein Messwert der Familie 85 (TEMPRA-Akku): Datentyp reg, vier Wertbytes v[0..3]. Gemeinsam fuer den Bluetooth-Weg
+// (8-Byte-'#'-Rahmen) und den Kabel-Weg (N-BUS, nbus.cpp) – die Codes sind dieselben. b ist unter Lock.
+static void bu_apply85(Bat *b, uint8_t reg, const uint8_t *v) {
+  uint16_t w12 = (uint16_t)v[0] << 8 | v[1], w34 = (uint16_t)v[2] << 8 | v[3];
+  auto cur = [](uint16_t raw) -> float {   // Strom: Vorzeichen + Betrag (Bit 15 = negativ/Entladen)
+    if (raw == 0 || raw == 0xFFFF) return NAN;
+    return (raw & 0x8000 ? -(float)(raw & 0x7FFF) : (float)raw) / 100.0f;
+  };
+  switch (reg) {
+    case 0x02:   // Aufbaubatterie: Spannung W1W2, Strom W3W4
+      if (w12 && w12 != 0xFFFF && w12 > 500) b->volt = w12 / 100.0f;
+      { float a = cur(w34); if (isfinite(a)) b->amp = a; }
+      break;
+    case 0x07: if (w34 && w34 != 0xFFFF) b->cap_ah = w34; break;   // Nennkapazitaet Ah
+    case 0x0B: if (v[0] <= 100) b->soc = v[0]; break;              // Ladezustand %
+    case 0x0C: if (!b->bu_t14 && w12 && w12 != 0xFFFF) b->temp = ((int)w12 - 500) / 10.0f; break;   // Packtemperatur (traege)
+    case 0x0E: if (v[0] <= 100) b->soh = v[0]; break;             // Gesundheit %
+    case 0x14:   // drei Temperaturfuehler (°C = Byte - 50); der erste als Live-Temperatur, loest 0x0C ab
+      b->bu_t14 = true;
+      if (v[0] != 0xFF) b->temp = (int)v[0] - 50;
+      break;
+    case 0x34:   // Zeit bis voll (W1W2) / bis leer (W3W4) in Minuten, FFFF = inaktiv
+      if (w34 != 0xFFFF) b->ttg = (int32_t)w34 * 60;
+      else if (w12 != 0xFFFF) b->ttg = (int32_t)w12 * 60;
+      break;
+    case 0x36: break;   // Restenergie Wh (W1W2) – derzeit keine eigene Kachelzeile
+    case 0x56:          // Zellen 1 + 2 (mV -> V)
+      if (b->cell_mv.size() < 2) b->cell_mv.resize(2, 0);
+      if (w12 && w12 != 0xFFFF) b->cell_mv[0] = w12;
+      if (w34 && w34 != 0xFFFF) b->cell_mv[1] = w34;
+      if (b->cells < 2) b->cells = 2;
+      break;
+    case 0x57:          // Zellen 3 + 4
+      if (b->cell_mv.size() < 4) b->cell_mv.resize(4, 0);
+      if (w12 && w12 != 0xFFFF) b->cell_mv[2] = w12;
+      if (w34 && w34 != 0xFFFF) b->cell_mv[3] = w34;
+      if (b->cells < 4) b->cells = 4;
+      break;
+    case 0x60: {   // Status: W1 Bits 7-6 = Zustand (1 ein, 2 Standby), W2 Bit 1 DC-DC-Lader, Bit 0 Heizung
+      uint8_t z = v[0] >> 6;
+      b->bt_note = z == 1 ? std::string("Ein") : z == 2 ? std::string("Standby") : std::string("Aus");
+      if (v[1] & 0x02) b->bt_note += ", Ladebooster aktiv";
+      if (v[1] & 0x01) b->bt_note += ", Heizung ein";
+      break;
+    }
+    case 0xF0: case 0xF1: case 0xF2:   // Alarm-/Fehlerbits (32 Bit); am Kabel bisher nie gesetzt beobachtet
+      b->alarms = (uint32_t)v[0] << 24 | (uint32_t)v[1] << 16 | (uint32_t)v[2] << 8 | v[3];
+      break;
+    default: break;
+  }
+}
+#endif   // Familie-85-Auswertung (Bluetooth oder N-BUS)
+
+#if BMS_BUETTNER_ON
+// Bluetooth: ein 8-Byte-'#'-Rahmen (0x23, Familie, Unteradresse, Datentyp, 4 Wertbytes). b ist unter Lock.
+static void bu_frame85(Bat *b, const uint8_t *d) { bu_apply85(b, d[3], d + 4); }
+
+// Notify auf 0002 (Daten): jede Notify einzeln auswerten. '#'-Rahmen (0x23) sind 8 Byte (koennen mehrfach in einer
+// Notify stehen), MST+-Koepfe sind Textantworten, "+++" = das Geraet hat getrennt. Laeuft im BLE-Stack-Task.
+static void bu_rx(const std::string &mac, const uint8_t *d, size_t n) {
+  Lock l;
+  Bat *b = find_mac(mac);
+  if (!b || n == 0) return;
+  b->bu_rxc--;   // diese Notify hat einen unserer Kredite verbraucht
+  if (b->bu_rxc < 0) b->bu_rxc = 0;
+  if (n >= 3 && d[0] == '+' && d[1] == '+' && d[2] == '+') { b->bu_bye = true; return; }
+  if (n >= 7 && d[0] == 'M' && d[1] == 'S' && d[2] == 'T' && d[3] == '+') {
+    char a = d[4], c = d[5], e = d[6];
+    if (a == 'A' && c == 'E' && e == 'N') b->bu_auth = 1;        // MST+AEN: Zugang erteilt
+    else if (a == 'A' && c == 'N' && e == 'E') b->bu_auth = 2;   // MST+ANE: abgelehnt
+    else if (a == 'W' && c == 'A' && e == 'I') b->bu_auth = 3;   // MST+WAI: Geraet beschaeftigt (Display/Einstellungen)
+    if (!b->has && b->bu_auth)
+      logf("%s: MST+%c%c%c", b->name.c_str(), a, c, e);
+    return;
+  }
+  bool any = false;
+  for (size_t i = 0; i + 8 <= n;) {
+    if (d[i] != '#') { i++; continue; }   // nicht ausgerichtet: ein Byte weiterrücken
+    if (d[i + 1] == 0x85) { bu_frame85(b, d + i); any = true; }
+    // andere Familien (81 Solar, 83/84 DC-DC, 86 Netzlader, 87 Wechselrichter) derzeit nicht ausgewertet
+    i += 8;
+  }
+  if (any) {
+    if (!b->has) logf("%s: erste Werte (Büttner TEMPRA)", b->name.c_str());
+    b->has = true;
+    b->last_ms = millis();
+    b->status = "Verbunden";
+    s_ver++;
+  }
+}
+
+// Indicate auf 0004: Kredite vom Geraet (1 Byte, addieren, Deckel 255). BLE-Stack-Task.
+static void bu_crd_cb(const std::string &mac, const uint8_t *d, size_t n) {
+  if (n < 1) return;
+  Lock l;
+  Bat *b = find_mac(mac);
+  if (!b) return;
+  int v = b->bu_tx + d[0];
+  b->bu_tx = v > 255 ? 255 : v;
+}
+
+// Indicate auf 000A: UART-MTU des Geraets (2 Byte, Little Endian) – wird auf 0009 zurueckgeschrieben. BLE-Stack-Task.
+static void bu_mtu_cb(const std::string &mac, const uint8_t *d, size_t n) {
+  if (n < 2) return;
+  Lock l;
+  Bat *b = find_mac(mac);
+  if (!b) return;
+  b->bu_mtuval = (uint16_t)d[0] | (uint16_t)d[1] << 8;
+  b->bu_mtu_echo = true;
+}
+
+static bool bu_connect(Bat &b, NimBLEClient *c) {
+  NimBLERemoteService *svc = c->getService(NimBLEUUID((uint16_t)0xFEFB));
+  if (!svc) {
+    logf("%s: Telit-Dienst FEFB fehlt – anderes Geraet?", b.name.c_str());
+    return false;
+  }
+  NimBLERemoteCharacteristic *wr = svc->getCharacteristic(bu_uuid(0x0001));
+  NimBLERemoteCharacteristic *nt = svc->getCharacteristic(bu_uuid(0x0002));
+  NimBLERemoteCharacteristic *cr = svc->getCharacteristic(bu_uuid(0x0003));
+  NimBLERemoteCharacteristic *ci = svc->getCharacteristic(bu_uuid(0x0004));
+  NimBLERemoteCharacteristic *mw = svc->getCharacteristic(bu_uuid(0x0009));
+  NimBLERemoteCharacteristic *mi = svc->getCharacteristic(bu_uuid(0x000A));
+  if (!wr || !nt || !cr || !ci) {
+    logf("%s: Telit-Merkmale 0001..0004 fehlen", b.name.c_str());
+    return false;
+  }
+  std::string mac = b.mac;
+  // Reihenfolge wie die App: erst MTU-Indicate, dann Kredit-Indicate, dann Daten-Notify
+  if (mi && (mi->canIndicate() || mi->canNotify()))
+    mi->subscribe(mi->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { bu_mtu_cb(mac, d, n); }, true);
+  if (!ci->subscribe(ci->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { bu_crd_cb(mac, d, n); }, true))
+    logf("%s: Kredit-Indicate (0004) nicht abonnierbar", b.name.c_str());
+  if (!nt->subscribe(nt->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { bu_rx(mac, d, n); }, true)) {
+    logf("%s: Daten-Notify (0002) nicht abonnierbar", b.name.c_str());
+    return false;
+  }
+  b.wr = wr;
+  b.bu_crd = cr;
+  b.bu_mtu = mw;
+  b.wr_resp = !wr->canWriteNoResponse() && wr->canWrite();   // 0001 schreibt die App ohne Antwort
+  if (b.model_text.empty()) b.model_text = "Büttner / Dometic (Bluetooth)";
+  b.next_poll = millis() + 200;
+  if (!b.has) logf("%s: verbunden (Büttner / Dometic N-BUS)", b.name.c_str());
+  return true;
+}
+#endif
+
 static int16_t le16s(const uint8_t *p) { return (int16_t)(p[0] | p[1] << 8); }
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static int16_t be16s(const uint8_t *p) { return (int16_t)(p[0] << 8 | p[1]); }
@@ -1543,7 +1991,7 @@ void ClientCB::onDisconnect(NimBLEClient *c, int reason) {
     if (b.client == c) {
       b.connected = false;
       b.next_try = millis() + RECONNECT_MS;
-      b.status = "Verbindung getrennt";
+      if (!b.foreign) b.status = "Verbindung getrennt";   // der Hinweis "gehoert zu den Gassensoren" bleibt stehen
       s_ver++;
       if (reason == 0x205 || reason == 0x206) b.auth_fail = true;   // Kopplung passt nicht (mehr)
       logf("%s: getrennt (Grund %d) nach %lu s, Signal zuletzt %d dBm", b.name.c_str(), reason,
@@ -1603,7 +2051,7 @@ struct IoCapGuard {
 static bool wants_pin_io(const std::string &mac) {
   Lock l;
   Bat *b = find_mac(mac);
-  return b && ((!b->pin.empty() && b->model != BMS_JBD) || b->pin_need || b->model == BMS_SUPERB);
+  return b && ((!b->pin.empty() && b->model != BMS_JBD && b->model != BMS_CTEK) || b->pin_need || b->model == BMS_SUPERB);
 }
 
 // Client vom Akku loesen (unter der Sperre) und erst danach ausserhalb der Sperre trennen/loeschen:
@@ -2198,6 +2646,342 @@ void bms_wire_feed(int bus, uint8_t proto, const BmsWireVals &v) {
 }
 #endif
 
+#if WITH_NBUS && BMS_NBUS_ON
+// Büttner / Dometic am N-BUS-Kabel (LIN 19200, passiv mithören). nbus.cpp liefert je Diagnose-Rahmen das Gerät (NAD),
+// die Messgröße (reg) und 4 Wertbytes; die Codes sind dieselben wie beim Bluetooth-Gateway, darum wertet bu_apply85
+// beide Wege aus. v1: nur der erste TEMPRA-Aufbauakku (NAD 0x85); mehrere Akkus am selben Bus sind offen (siehe Doku/Wiki).
+static uint32_t s_nb_seen_ms = 0;   // letzte Akku-Antwort (NAD 0x85) – für die Suche
+
+static void nb_found() {   // während der Suche: Akku am N-BUS anbieten (unter Lock)
+  for (auto &f : s_found)
+    if (f.mac == BMS_NBUS_KEY) return;
+  if (s_found.size() >= 12) return;
+  BmsFound f;
+  f.mac = BMS_NBUS_KEY;
+  f.name = "Büttner-Akku am N-BUS";
+  f.model = BMS_NBUS;
+  f.service = true;   // eindeutig
+  f.configured = find_mac(BMS_NBUS_KEY) != nullptr;
+  s_found.push_back(f);
+  s_ver++;
+  logf("Gefunden: Büttner-Akku am N-BUS-Kabel");
+}
+
+static void nb_discovery() {
+  Lock l;
+  if (s_nb_seen_ms && millis() - s_nb_seen_ms < 20000) nb_found();
+}
+
+// Ein Diagnose-Rahmen vom N-BUS-Kabel. Läuft im N-BUS-Task: kurz halten.
+static void nb_frame(uint8_t nad, uint8_t reg, const uint8_t *v4) {
+  if (nad != 0x85) return;   // nur der TEMPRA-Aufbauakku (Solar 0x81 usw. hier nicht ausgewertet)
+  if (!s_mtx) return;
+  Lock l;
+  s_nb_seen_ms = millis() | 1;
+  if (s_disc_until) nb_found();
+  Bat *b = find_mac(BMS_NBUS_KEY);
+  if (!b || b->remove || b->model != BMS_NBUS) return;
+  bool first = !b->has;
+  b->model_text = "Büttner / Dometic (N-BUS-Kabel)";
+  bu_apply85(b, reg, v4);
+  if (!isfinite(b->volt)) return;   // erst mit Spannung als „verbunden“ zählen
+  float a = b->amp;
+  int soc = b->soc;
+  b->flags = (b->alarms ? 0 : 0x01) | (isfinite(a) && a < -0.2f ? 0x02 : 0) | (isfinite(a) && a > 0.2f ? 0x04 : 0) |
+             (soc >= 0 && soc <= 10 ? 0x08 : 0);
+  b->has = true;
+  b->last_ms = millis();
+  b->status = "OK";
+  if (first) logf("%s: %d %% %.2f V %.2f A (N-BUS-Kabel)", b->name.c_str(), b->soc, b->volt, b->amp);
+  s_ver++;
+}
+#endif
+
+#if BMS_CTEK_ON
+// CTEK Battery Sense (12-V-Batteriewächter): kurz verbinden, freischalten, Spannung + Temperatur lesen, trennen (polled).
+// Protokollwissen und der feste Freischalt-Salt stammen aus dtech77pl/esphome-ctek-battery-sense (MIT) und
+// Danw33/py-ctek-battery-sense (Apache-2.0) – eigene Umsetzung, kein Code übernommen. Nur LESEN.
+static const NimBLEUUID CTEK_SVC("812ca8ed-a177-4d74-aefa-70098c5416af");
+static const NimBLEUUID CTEK_UNLOCK("a1d67c01-fe3f-01bf-7d49-7dbdc43b02a6");
+static const NimBLEUUID CTEK_VOLT("631994f8-fd2e-48bf-af8f-e86320e17d94");
+static const NimBLEUUID CTEK_TEMP("b5634099-97c4-4f37-adf3-771246e77754");
+
+// Aufkleber-Code auf 16 Zeichen bringen: Leerzeichen weg, Großbuchstaben; die 11-stellige Sender-ID bekommt das
+// Produkt-Präfix "40149" vorangestellt (dtech77pl / py-ctek). Liefert "" bei unpassender Länge.
+static std::string ctek_code(const std::string &pin) {
+  std::string s;
+  for (char ch : pin)
+    if (!isspace((unsigned char)ch)) s += (char)toupper((unsigned char)ch);
+  if (s.size() == 11) s = "40149" + s;
+  return s.size() == 16 ? s : std::string();
+}
+
+static bool ctek_connect(Bat &b, NimBLEClient *c) {
+  NimBLERemoteService *svc = c->getService(CTEK_SVC);
+  if (!svc) { logf("%s: CTEK-Dienst fehlt – anderes Gerät?", b.name.c_str()); return false; }
+  NimBLERemoteCharacteristic *unlock = svc->getCharacteristic(CTEK_UNLOCK);
+  if (!unlock) { logf("%s: CTEK-Freischalt-Merkmal fehlt", b.name.c_str()); return false; }
+  std::string code = ctek_code(b.pin);
+  if (code.empty()) {
+    Lock l;
+    if (Bat *bb = find_mac(b.mac)) bb->status = "Aufkleber-Code (11 oder 16 Zeichen) ins Feld PIN eintragen";
+    logf("%s: CTEK-Code fehlt/ungültig – Aufkleber-Code (11 oder 16 Zeichen) ins Feld PIN", b.name.c_str());
+    return false;
+  }
+  // Freischalt-Wert: MD5(Salt + Code-ASCII) -> 16 rohe Bytes auf das Unlock-Merkmal (mit Bestätigung).
+  static const uint8_t SALT[16] = {0xE1, 0xDA, 0x71, 0x95, 0xEC, 0xED, 0x40, 0xE4,
+                                   0xBC, 0x16, 0x55, 0x9E, 0x9D, 0xE7, 0x3B, 0xA4};
+  uint8_t buf[32], md[16];
+  memcpy(buf, SALT, 16);
+  memcpy(buf + 16, code.data(), 16);
+  mbedtls_md5(buf, 32, md);
+  if (!unlock->writeValue(md, 16, true)) { logf("%s: CTEK-Freischaltung nicht schreibbar", b.name.c_str()); return false; }
+  vTaskDelay(pdMS_TO_TICKS(600));
+  // Erst jetzt koppeln (Just Works) – ohne Verschlüsselung liefern die Lese-Merkmale nur Fehler.
+  if (!c->getConnInfo().isEncrypted() && !c->secureConnection()) {
+    int e = c->getLastError();
+    logf("%s: CTEK-Kopplung fehlgeschlagen, Fehler %d (%s)", b.name.c_str(), e, NimBLEUtils::returnCodeToString(e));
+    Lock l;
+    if (Bat *bb = find_mac(b.mac)) bb->status = "Kopplung fehlgeschlagen – Code prüfen";
+    return false;
+  }
+  vTaskDelay(pdMS_TO_TICKS(300));
+  float volt = NAN, temp = NAN;
+  if (NimBLERemoteCharacteristic *cv = svc->getCharacteristic(CTEK_VOLT))
+    if (cv->canRead()) {
+      NimBLEAttValue v = cv->readValue();
+      const uint8_t *p = v.data();
+      if (v.length() >= 2) volt = ((uint16_t)p[0] | (uint16_t)p[1] << 8) / 2048.0f;   // 2 B LE / 2048 = V
+    }
+  if (NimBLERemoteCharacteristic *ct = svc->getCharacteristic(CTEK_TEMP))
+    if (ct->canRead()) {
+      NimBLEAttValue v = ct->readValue();
+      if (v.length() >= 1) temp = (int8_t)v.data()[0] / 2.0f;   // 1 B signed / 2 = °C
+    }
+  if (!isfinite(volt)) { logf("%s: CTEK liefert keine Spannung", b.name.c_str()); return false; }
+  // Diese drei Felder propagiert der Copy-back nach dem Connect. wr nur setzen, damit die Poll-Schleife das Gerät
+  // aufgreift und die AfterPoll-Logik es wieder trennt (polled) – geschrieben wird darauf nie; next_poll sofort fällig.
+  b.model_text = "CTEK Battery Sense";
+  b.wr = unlock;
+  b.next_poll = millis();
+  Lock l;
+  Bat *bb = find_mac(b.mac);
+  if (!bb) return false;
+  bool first = !bb->has;
+  bb->volt = volt;
+  if (isfinite(temp)) bb->temp = temp;
+  // Ladezustand grob aus der Spannung (lineare OCV-Kurve der App: 11,55 V ~ 0 %, 12,83 V ~ 100 %) – nur Schätzung.
+  int soc = (int)lroundf((volt - 11.55f) * 78.0f);
+  bb->soc = soc < 0 ? 0 : soc > 100 ? 100 : soc;
+  bb->flags = 0x01 | (bb->soc <= 10 ? 0x08 : 0);
+  bb->has = true;
+  bb->status = "OK";
+  bb->last_ms = millis();
+  if (first) logf("%s: %.2f V %.1f °C, ~%d %% (CTEK)", bb->name.c_str(), bb->volt, bb->temp, bb->soc);
+  s_ver++;
+  return true;
+}
+#endif
+
+#if BMS_INTACT_ON
+// intAct Battery-Guard GL10 (BETA, an keinem Geraet getestet). Reiner Spannungssender: SIG-Dienst 1814 (Running Speed
+// and Cadence), Merkmal 2A53 (Notify). Byte 1-2 = Spannung in mV (Little Endian), Byte 0 = Flags (ignoriert).
+// Nur Notify abonnieren; die Abfrage liest den letzten Wert aus b->rx. EIGENE Umsetzung aus dem App-Protokollwissen.
+static bool intact_connect(Bat &b, NimBLEClient *c) {
+  std::string mac = b.mac;
+  NimBLERemoteService *svc = c->getService(NimBLEUUID((uint16_t)0x1814));
+  NimBLERemoteCharacteristic *nt = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0x2A53)) : nullptr;
+  if (!nt || !(nt->canNotify() || nt->canIndicate()) ||
+      !nt->subscribe(nt->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true)) {
+    Lock l;
+    if (Bat *bb = find_mac(mac)) bb->status = "Kein 1814/2A53-Notify-Kanal";
+    logf("%s: intAct – Dienst 1814 / Merkmal 2A53 fehlt", b.name.c_str());
+    return false;
+  }
+  b.wr = nt;   // nur damit die Poll-Schleife das Geraet aufgreift; geschrieben wird nie
+  b.next_poll = millis();
+  b.model_text = "intAct Battery-Guard";
+  logf("%s: intAct Battery-Guard verbunden (1814/2A53)", b.name.c_str());
+  return true;
+}
+#endif
+
+#if BMS_ECTIVE_ON
+// ECTIVE / Olys / Antarion Solar (BETA, an keinem Gerät getestet). Transport aus der App com.xuaya.olyssolar
+// dekompiliert (jadx): serielles BLE-Profil Dienst 0x18F0, Notify 0x2AF0, Schreiben 0x2AF1. Notify abonnieren,
+// Schreibkanal merken. Die Abfrage (bms_poll_now) schreibt "OK" an 2AF1; der Regler streamt daraufhin einen
+// 39-stelligen ASCII-Dezimalrahmen (20+19 Zeichen) – EIGENE Umsetzung aus dem Protokollwissen (kein fremder Code).
+static bool ective_connect(Bat &b, NimBLEClient *c) {
+  std::string mac = b.mac;
+  NimBLERemoteService *svc = c->getService(NimBLEUUID((uint16_t)0x18F0));
+  NimBLERemoteCharacteristic *nt = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0x2AF0)) : nullptr;
+  NimBLERemoteCharacteristic *wr = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0x2AF1)) : nullptr;
+  if (!nt || !(nt->canNotify() || nt->canIndicate()) ||
+      !nt->subscribe(nt->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true)) {
+    Lock l;
+    if (Bat *bb = find_mac(mac)) bb->status = "Kein 18F0/2AF0-Notify-Kanal";
+    logf("%s: ECTIVE – Dienst 18F0 / Merkmal 2AF0 fehlt", b.name.c_str());
+    return false;
+  }
+  b.wr = wr;             // propagiert per Copy-back; Poll-Schleife greift das Gerät auf, AfterPoll trennt wieder
+  b.next_poll = millis();
+  b.model_text = "ECTIVE / Olys / Antarion Solar";
+  logf("%s: ECTIVE verbunden (18F0/2AF0), Schreibkanal %s", b.name.c_str(), wr ? "2AF1" : "fehlt");
+  return true;
+}
+#endif
+
+#if BMS_TBS_ON
+// Enerdrive ePRO / TBS Dashboard, Weg B (QuickLink ueber den Dongle, BETA, an keinem Geraet getestet):
+// Dienst 65333333-A115-11E2-9E9A-0800200CA100, Merkmale …CA101/…CA102 (welches schreibt und welches meldet, ist
+// offen -> alle Notify/Indicate abonnieren, Schreibkanal = ein canWrite-Merkmal, bevorzugt …CA101). Die Abfrage
+// (bms_poll_now) sendet NAME-Request + "alles senden" und wertet die Live-PGNs aus (tbsq, eigene Umsetzung).
+// Weg A (TBS Omnicharge Solar) ist der Renogy-Modbus-Weg -> als „Renogy Laderegler" von Hand hinzufügen.
+static NimBLEUUID tbs_uuid(uint8_t last) {   // 65333333-a115-11e2-9e9a-0800200ca1xx
+  char s[37];
+  snprintf(s, sizeof(s), "65333333-a115-11e2-9e9a-0800200ca1%02x", last);
+  return NimBLEUUID(s);
+}
+
+// QuickLink (J1939-artig) – EIGENE Umsetzung aus dem Protokollwissen (dekompilierte App, nur privat abgelegt):
+// Rahmen AA | esc(SRC DST PGNlo PGNhi LEN DATA… CHK) | 99; Escape A9 (naechstes Byte XOR 0x20); PGN 16 Bit LE,
+// Werte >= 0xF000 auf Datenseite 1 (+0x10000); CHK = Zweierkomplement der 8-Bit-Summe SRC..DATA (Summe inkl. CHK = 0).
+// NUR LESEN: NAME-Request + "alles senden"; KEINE Reset/Installer-Lock/Schreib-Befehle (Sicherheitsregel).
+namespace tbsq {
+static const uint8_t QL_START = 0xAA, QL_END = 0x99, QL_ESC = 0xA9, QL_EXOR = 0x20, QL_SRC = 0xFD;
+static size_t encode(uint8_t dst, uint32_t pgn, const uint8_t *data, uint8_t n, uint8_t *out) {
+  uint8_t raw[6 + 16];
+  if (n > 16) return 0;
+  raw[0] = QL_SRC; raw[1] = dst; raw[2] = pgn & 0xFF; raw[3] = (pgn >> 8) & 0xFF; raw[4] = n;
+  for (uint8_t i = 0; i < n; i++) raw[5 + i] = data[i];
+  uint8_t sum = 0;
+  for (size_t i = 0; i < 5u + n; i++) sum += raw[i];
+  raw[5 + n] = (uint8_t)(0u - sum);
+  size_t o = 0;
+  out[o++] = QL_START;
+  for (size_t i = 0; i < 6u + n; i++) {
+    uint8_t b = raw[i];
+    if (b == QL_START || b == QL_END || b == QL_ESC) { out[o++] = QL_ESC; out[o++] = (uint8_t)(b ^ QL_EXOR); }
+    else out[o++] = b;
+  }
+  out[o++] = QL_END;
+  return o;
+}
+static size_t nameReq(uint8_t *o) { const uint8_t d[3] = {0x00, 0xEE, 0x00}; return encode(0, 59904, d, 3, o); }
+static size_t sendAllNew(uint8_t *o) { return encode(0, 61184, nullptr, 0, o); }
+static size_t sendAllOld(uint8_t *o) {
+  const uint8_t ff[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  return encode(0, 126979, ff, 8, o);
+}
+struct Bank { bool valid = false; float v = NAN, a = NAN, temp = NAN, soc = NAN, soh = NAN; uint16_t cap = 0, trem = 0xFFFF; };
+struct Dev { Bank bank[3]; uint16_t devid = 0; uint8_t errc = 0, err[16] = {0}; int frames = 0; };
+static inline uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static inline uint32_t le24(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16); }
+static void applyFrame(uint32_t pgn, const uint8_t *x, uint8_t len, Dev &d) {
+  if (pgn >= 127000 && pgn < 127030 && len >= 8) {   // Bank 1..3 (je +10)
+    int b = (int)((pgn - 127000) / 10), k = (int)((pgn - 127000) % 10);
+    if (b < 0 || b > 2) return;
+    Bank &B = d.bank[b];
+    if (k == 0) {
+      if (le16(x + 2) != 0xFFFF) B.v = le16(x + 2) * 0.01f;
+      if (le24(x + 4) != 0xFFFFFF) B.a = (float)(le24(x + 4) * 0.01 - 80000.0);
+      B.temp = x[7] >= 0xFE ? NAN : x[7] * 0.5f - 40.0f;
+      B.valid = true;
+    } else if (k == 2) {
+      B.soc = le16(x + 2) * 0.01f; B.soh = le16(x + 4) * 0.01f; B.trem = le16(x + 6);
+    } else if (k == 8) {
+      B.cap = le16(x + 4);
+    }
+    return;
+  }
+  if (pgn == 60928 && len >= 8) d.devid = le16(x + 6) & 0x1FFF;             // Address Claim -> Geraete-ID
+  else if (pgn == 126994 && len >= 1) {                                    // aktive Fehler
+    d.errc = x[0] > 16 ? 16 : x[0];
+    for (int i = 0; i < d.errc && i + 1 < len; i++) d.err[i] = x[i + 1];
+  }
+}
+// Puffer nach Rahmen durchsuchen (de-escapen, Pruefsumme pruefen, anwenden).
+static void parse(const std::string &rx, Dev &d) {
+  bool active = false, esc = false;
+  uint8_t sum = 0, lo = 0, len = 0, data[16];
+  uint32_t pgn = 0;
+  size_t cnt = 0;
+  for (size_t i = 0; i < rx.size(); i++) {
+    uint8_t b = (uint8_t)rx[i];
+    if (b == QL_START) { active = true; esc = false; cnt = 0; sum = 0; len = 0; pgn = 0; continue; }
+    if (!active) continue;
+    if (b == QL_END) {
+      active = false;
+      if (cnt == (size_t)len + 6 && sum == 0) { applyFrame(pgn, data, len, d); d.frames++; }
+      continue;
+    }
+    if (b == QL_ESC) { esc = true; continue; }
+    if (esc) { b ^= QL_EXOR; esc = false; }
+    switch (cnt) {
+      case 0: break;   // SRC
+      case 1: break;   // DST
+      case 2: lo = b; break;
+      case 3: { uint32_t p = (uint32_t)lo | ((uint32_t)b << 8); if (p >= 0xF000) p |= 0x10000; pgn = p; } break;
+      case 4: len = b; break;
+      default: if (cnt - 5 < len && cnt - 5 < 16) data[cnt - 5] = b; break;   // CHK liegt bei cnt == len+5
+    }
+    sum += b;
+    cnt++;
+  }
+}
+static const char *errorText(uint8_t code) {
+  switch (code) {
+    case 1: return "Wandler-Überlast";
+    case 2: return "Wandler-Übertemperatur";
+    case 10: return "Tiefentladeschutz";
+    case 11: return "Batteriespannung zu niedrig";
+    case 12: return "Batteriespannung zu hoch";
+    case 15: return "Restwelligkeit zu hoch";
+    case 16: return "Batterietemperatur zu niedrig";
+    case 17: return "Batterietemperatur zu hoch";
+    case 20: return "Batterie verpolt";
+    case 51: return "AC-Eingang Unterspannung";
+    case 52: return "AC-Eingang Überspannung";
+    case 79: return "Ladeprogramm-Fehler";
+    case 93: return "Sicherung defekt";
+    case 98: return "Hardwarefehler";
+    default: return "Fehler";
+  }
+}
+}  // namespace tbsq
+
+static bool tbs_connect(Bat &b, NimBLEClient *c) {
+  std::string mac = b.mac;
+  NimBLERemoteService *svc = c->getService(tbs_uuid(0x00));
+  if (!svc) {
+    Lock l;
+    if (Bat *bb = find_mac(mac)) bb->status = "Kein TBS-Dienst 65333333-…CA100";
+    logf("%s: TBS – Dienst 65333333-…CA100 fehlt (Weg-A-Geräte als Renogy Laderegler hinzufügen)", b.name.c_str());
+    return false;
+  }
+  NimBLERemoteCharacteristic *wr = nullptr;
+  int subs = 0;
+  for (auto *ch : svc->getCharacteristics(true)) {
+    if ((ch->canNotify() || ch->canIndicate()) &&
+        ch->subscribe(ch->canNotify(), [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true))
+      subs++;
+    if ((ch->canWrite() || ch->canWriteNoResponse()) && (!wr || ch->getUUID() == tbs_uuid(0x01)))
+      wr = ch;
+  }
+  if (!subs) {
+    Lock l;
+    if (Bat *bb = find_mac(mac)) bb->status = "Kein Notify-Kanal im TBS-Dienst";
+    logf("%s: TBS – kein Notify-Kanal im Dienst 65333333-…", b.name.c_str());
+    return false;
+  }
+  b.wr = wr;             // propagiert per Copy-back; Poll-Schleife greift das Gerät auf, AfterPoll trennt wieder
+  b.next_poll = millis();
+  b.model_text = "Enerdrive / TBS Dashboard";
+  logf("%s: TBS verbunden, %d Notify-Kanäle, Schreibkanal %s (QuickLink)", b.name.c_str(), subs, wr ? "da" : "fehlt");
+  return true;
+}
+#endif
+
 #if BMS_BTHOME_ON
 #if !BMS_SIMARINE_ON
 static bool sm_key(const std::string &hex, uint8_t key[16]) {   // 32 Hex-Zeichen -> 16 Byte
@@ -2505,6 +3289,15 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
       std::string md = dev->getManufacturerData();
       if (md.size() >= 2) mid = (uint8_t)md[0] | (uint8_t)md[1] << 8;
     }
+#if BMS_AQUAMETER_ON
+    if (model == BMS_UNKNOWN && un.find("AQUAMETER") != std::string::npos) model = BMS_AQUAMETER;   // sonst von Hand
+#endif
+#if BMS_WATTCYCLE_ON
+    // vor Daly/LiTime (deren Hersteller-IDs treffen sonst zufaellig die MAC vorn in den WattCycle-Herstellerdaten) und
+    // vor der Kuehlbox ("WT-")
+    if (model == BMS_UNKNOWN)
+      model = wc_detect(un, dev->haveManufacturerData() ? dev->getManufacturerData() : std::string(), ff00);
+#endif
     if (model == BMS_UNKNOWN && (un.rfind("DL-", 0) == 0 || mid == 0x102 || mid == 0x104 || mid == 0x107 ||
                                  mid == 0x302 || mid == 0x303 || mid == 0x402))
       model = BMS_BULLTRON;   // Daly
@@ -2521,6 +3314,10 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
     if (model == BMS_UNKNOWN && mid == 0xB5B5) model = ecoflow_detect(dev->getManufacturerData(), ef_sn, ef_enc);
 #endif
     if (model == BMS_UNKNOWN && (un.rfind("ECO-WORTHY", 0) == 0 || un.rfind("DCHOUSE", 0) == 0)) model = BMS_ECOWORTHY;
+    if (model == BMS_UNKNOWN && un.find("SMARTBAT") != std::string::npos) model = BMS_SMARTBAT;   // App "LiFePO4 Power"
+#if BMS_ECTIVE_ON
+    if (model == BMS_UNKNOWN && un == "SOLAR REGULATOR") model = BMS_ECTIVE;   // ECTIVE/Olys/Antarion, sonst von Hand
+#endif
 #if BMS_HEATER_ON
     // Dieselheizung (wie homeassistant-diesel-heater): Namen bzw. Hersteller-ID 0xFF0E
     if (model == BMS_UNKNOWN &&
@@ -2529,11 +3326,28 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
          (un.rfind("HEATER", 0) == 0 && un.size() > 6 && isdigit((unsigned char)un[6])) || mid == 0xFF0E))
       model = BMS_HEATER;
 #endif
+#if BMS_AUTOTERM_ON
+    // Autoterm-Bluetooth-Adapter: Namen aus der App "Autoterm Connect 2" bzw. beworbener Dienst d973f2e0;
+    // "BLE-ADAPTER" ist zu allgemein und zaehlt nur zusammen mit dem Dienst
+    if (model == BMS_UNKNOWN &&
+        (un.rfind("AUTOTERM", 0) == 0 || un.rfind("BLE PULT", 0) == 0 || un.rfind("PU-28", 0) == 0 ||
+         un.rfind("MODEM-ECO", 0) == 0 || dev->isAdvertisingService(NimBLEUUID(ATP_BLE_SVC))))
+      model = BMS_HEATER;
+#endif
 #if BMS_FRIDGE_ON
     // Kompressor-Kuehlbox (Alpicool-Protokoll): "WT-", "A1-", "AK1-", "AK2-", "AK3-"
     if (model == BMS_UNKNOWN && (un.rfind("WT-", 0) == 0 || un.rfind("A1-", 0) == 0 || un.rfind("AK1-", 0) == 0 ||
                                  un.rfind("AK2-", 0) == 0 || un.rfind("AK3-", 0) == 0))
       model = BMS_FRIDGE;
+#endif
+#if BMS_BUETTNER_ON
+    // Büttner / Dometic N-BUS (TEMPRA-Akku, SC-Laderegler …): Hersteller-ID 0x0845 mit Datenbeginn "14 85" (aiobmsble)
+    // oder beworbener Telit-Dienst FEFB. Vor der CFX-Erkennung, die 0x0845 sonst allgemein faengt.
+    if (model == BMS_UNKNOWN) {
+      std::string md = dev->haveManufacturerData() ? dev->getManufacturerData() : std::string();
+      bool m1485 = mid == 0x0845 && md.size() >= 4 && (uint8_t)md[2] == 0x14 && (uint8_t)md[3] == 0x85;
+      if (m1485 || dev->isAdvertisingService(NimBLEUUID((uint16_t)0xFEFB))) model = BMS_BUETTNER;
+    }
 #endif
 #if BMS_CFX_ON
     // Dometic CFX: Name "CFX3…" (DDM1) bzw. Hersteller-ID 0x0845 (DDM2; "SHE_…" = FreshJet-Klimaanlage, freshjet.cpp)
@@ -2551,6 +3365,20 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
     // Engel: Dienst 0x1000 (00001000-0000-1000-8000-00805f9b34fb) bzw. "ENGEL" im Namen
     if (model == BMS_UNKNOWN && (dev->isAdvertisingService(NimBLEUUID((uint16_t)0x1000)) || un.find("ENGEL") != std::string::npos))
       model = BMS_ENGEL;
+#endif
+#if BMS_CTEK_ON
+    // CTEK Battery Sense: beworbener Dienst 812CA8ED (zuverlaessig) bzw. Name "CTEK". Andere CTEK-Produkte werben andere
+    // Dienste und werden hier bewusst nicht gefangen.
+    if (model == BMS_UNKNOWN && (dev->isAdvertisingService(NimBLEUUID("812ca8ed-a177-4d74-aefa-70098c5416af")) ||
+                                 un == "CTEK"))
+      model = BMS_CTEK;
+#endif
+#if BMS_INTACT_ON
+    // intAct Battery-Guard: Dienst 1814 (Running Speed and Cadence) UND Name "BLE-VoltageCheck". Der Dienst allein
+    // wuerde echte Lauf-/Schrittsensoren fangen, darum zusaetzlich der exakte Name.
+    if (model == BMS_UNKNOWN && un == "BLE-VoltageCheck" &&
+        dev->isAdvertisingService(NimBLEUUID((uint16_t)0x1814)))
+      model = BMS_INTACT;
 #endif
     if (model == BMS_UNKNOWN && un.rfind("JK", 0) == 0) model = BMS_JK;   // "JK-B2A24S…", "JK_…"
     // ANT: "ANT-BLE24…", "ANT-BLE3…" (Zeichen 4 beliebig)
@@ -2588,6 +3416,19 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
           svcs += (svcs.empty() ? "" : " ") + u.substr(0, 8);
         }
         if (!dev->isConnectable() || (name.empty() && svcs.empty())) return false;
+        // Rotarex DIMES (Gassensor) nicht zur Handzuordnung anbieten – er gehoert zu den Gas- und Tanksensoren
+        // (Name kommt nur mit der Scan-Antwort -> zusaetzlich an der Dienst-UUID erkennen; schon Vermerktes entfernen)
+        if (name.rfind("SRG-1-WAVE", 0) == 0 || svcs.find("2b67836a") != std::string::npos) {
+          std::string rm = lower(dev->getAddress().toString());
+          Lock l;
+          for (auto it = s_seen.begin(); it != s_seen.end(); ++it)
+            if (it->mac == rm) {
+              s_seen.erase(it);
+              s_ver++;
+              break;
+            }
+          return false;
+        }
         std::string mac = lower(dev->getAddress().toString());
         name = seen_name(name);
         Lock l;
@@ -2654,11 +3495,21 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
       case BMS_CFX: on = BMS_CFX_ON; break;
       case BMS_ENGEL: on = BMS_ENGEL_ON; break;
       case BMS_BERGER: on = BMS_BERGER_ON; break;
+      case BMS_OFFGRIDTEC: on = BMS_OFFGRIDTEC_ON; break;
+      case BMS_SMARTBAT: on = BMS_SMARTBAT_ON; break;
+      case BMS_WATTCYCLE: on = BMS_WATTCYCLE_ON; break;
+      case BMS_AQUAMETER: on = BMS_AQUAMETER_ON; break;
+      case BMS_BUETTNER: on = BMS_BUETTNER_ON; break;
+      case BMS_CTEK: on = BMS_CTEK_ON; break;
+      case BMS_INTACT: on = BMS_INTACT_ON; break;
+      case BMS_ECTIVE: on = BMS_ECTIVE_ON; break;
+      case BMS_TBS: on = BMS_TBS_ON; break;
       case BMS_INDUS: on = BMS_INDUS_ON; break;
       case BMS_BTHOME: on = BMS_BTHOME_ON; break;
       case BMS_LIONTRON: on = BMS_LIONTRON_ON; break;
       case BMS_CANBAT:
-      case BMS_RS485: on = false; break;   // kommt nie per Bluetooth
+      case BMS_RS485:
+      case BMS_NBUS: on = false; break;   // kommt nie per Bluetooth (Kabel)
       default: break;
     }
     if (!on) return false;
@@ -2735,6 +3586,11 @@ bool bms_want_connect() {
     }
     for (auto &b : s_bats) {
       if (b.adv_only()) continue;   // nur Werbepakete, keine Verbindung
+      if (!b.foreign && b.name.rfind("SRG-1-WAVE", 0) == 0) mark_foreign(b);   // Rotarex DIMES, falsch zugeordnet
+      if (b.foreign) {   // nie verbinden; eine schon stehende Verbindung abbauen
+        if (b.client) dead.push_back(detach(b));
+        continue;
+      }
       // Bezug: letzter Wert dieser Verbindung, sonst der Verbindungsaufbau (last_ms kann noch von davor stammen)
       uint32_t ref = b.last_ms && (int32_t)(b.last_ms - b.conn_ms) >= 0 ? b.last_ms : b.conn_ms;
       bool stale = b.connected && now - ref > STALE_MS;
@@ -2759,7 +3615,7 @@ void bms_connect_now() {
     Lock l;
     uint32_t now = millis();
     for (auto &b : s_bats)
-      if (!b.connected && !b.adv_only() && (int32_t)(now - b.next_try) >= 0) {
+      if (!b.connected && !b.adv_only() && !b.foreign && (int32_t)(now - b.next_try) >= 0) {
         mac = b.mac;
         type = b.type;
         b.next_try = now + RETRY_MS;   // bis zum Ergebnis nicht erneut
@@ -2832,13 +3688,20 @@ void bms_connect_now() {
     if (!b) return;
     b->connected = true;
     b->conn_ms = millis();
+#if BMS_BUETTNER_ON
+    if (b->model == BMS_BUETTNER) {   // Telit-Zustandsautomat vor dem (erneuten) Verbinden zuruecksetzen
+      b->bu_st = 0; b->bu_auth = 0; b->bu_aen = 0; b->bu_mtuval = 0; b->bu_mtu_echo = false; b->bu_bye = false;
+      b->bu_tx = 0; b->bu_rxc = 0; b->bu_t0 = millis(); b->bu_ka = 0;
+    }
+#endif
     // last_ms bleibt stehen: sonst gilt die Kachel bei jedem Abruf (verbinden, lesen, trennen) bis zum ersten Wert als
     // "kein Empfang" und wird kurz halb durchsichtig. Der Stumm-Waechter rechnet ab dem Verbinden (conn_ms).
     copy = *b;
   }
   // Akku mit PIN: selbst koppeln und auf das Ergebnis warten, bevor Kanaele abonniert werden. esp-nimble-cpp (P4) meldet
   // eine fehlgeschlagene Kopplung nicht an onAuthenticationComplete – so steht der Fehlercode im Protokoll.
-  if (!copy.pin.empty() && (copy.model != BMS_JBD || copy.pin_need) && !c->getConnInfo().isEncrypted()) {
+  if (!copy.pin.empty() && (copy.model != BMS_JBD || copy.pin_need) && copy.model != BMS_CTEK &&
+      !c->getConnInfo().isEncrypted()) {   // CTEK: erst Freischalt-Wert schreiben, dann koppeln (in ctek_connect)
     bool sec = c->secureConnection();
     NimBLEConnInfo ci = c->getConnInfo();
     if (sec)
@@ -2946,6 +3809,33 @@ void bms_connect_now() {
 #if BMS_BERGER_ON
     case BMS_BERGER: good = berger_connect(copy, c); break;
 #endif
+#if BMS_OFFGRIDTEC_ON
+    case BMS_OFFGRIDTEC: good = generic_connect(copy, c, 0xFFE0, 0xFFE4, 0xFFE4, "Offgridtec FFE0/FFE4"); break;
+#endif
+#if BMS_SMARTBAT_ON
+    case BMS_SMARTBAT: good = generic_connect(copy, c, 0xFFF0, 0xFFF4, 0xFFF6, "SmartBat FFF0"); break;
+#endif
+#if BMS_WATTCYCLE_ON
+    case BMS_WATTCYCLE: good = wc_connect(copy, c); break;
+#endif
+#if BMS_AQUAMETER_ON
+    case BMS_AQUAMETER: good = aq_connect(copy, c); break;
+#endif
+#if BMS_BUETTNER_ON
+    case BMS_BUETTNER: good = bu_connect(copy, c); break;
+#endif
+#if BMS_CTEK_ON
+    case BMS_CTEK: good = ctek_connect(copy, c); break;
+#endif
+#if BMS_ECTIVE_ON
+    case BMS_ECTIVE: good = ective_connect(copy, c); break;
+#endif
+#if BMS_TBS_ON
+    case BMS_TBS: good = tbs_connect(copy, c); break;
+#endif
+#if BMS_INTACT_ON
+    case BMS_INTACT: good = intact_connect(copy, c); break;
+#endif
 #if BMS_INDUS_ON
     case BMS_INDUS: good = indus_connect(copy, c); break;
 #endif
@@ -2968,6 +3858,8 @@ void bms_connect_now() {
       b->cf_st = copy.cf_st;
       b->cf_sub = 0;
       b->cf_acks = 0;
+      b->bu_crd = copy.bu_crd;   // Büttner: Kredit-/MTU-Schreibkanaele (bu_tx/bu_mtuval kommen per Indicate auf b)
+      b->bu_mtu = copy.bu_mtu;
       if (copy.hv) b->hv = copy.hv;
       if (!good || !c->isConnected()) {
         dead = detach(*b);
@@ -3616,6 +4508,149 @@ static bool heater_poll_mvp(const std::string &mac, NimBLERemoteCharacteristic *
   return heat_store(mac, h, w_pwr, w_lvl, w_tmp);
 }
 
+#if BMS_AUTOTERM_ON
+// ---- Autoterm Air 2D/4D ueber den originalen Bluetooth-Adapter (Protokoll src/autoterm_proto.h, docs/protokolle/
+// autoterm_uart.md). Sicherheit: nur Ein/Aus, Stufe, Solltemperatur. Entsperren, Pumpe fuellen und Geblaese-Test der App
+// sind bewusst NICHT eingebaut (umgehen Schutzfunktionen). Bei Fehler nur noch "aus".
+// Rahmen senden; mit out: bis ms auf die Antwort der Heizung (Absender 04, gleicher Befehl) warten, Nutzdaten nach out
+static bool at_ask(const std::string &mac, NimBLERemoteCharacteristic *wr, uint8_t cmd, const uint8_t *pl, uint8_t n,
+                   std::string *out, uint32_t ms = 3000) {
+  uint8_t f[7 + 8];
+  if (n > 8) return false;
+  size_t len = atp::frame(f, cmd, pl, n);
+  bool resp;
+  {
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    b->rx.clear();
+    resp = b->wr_resp;
+  }
+  if (!pq_write(wr, f, len, resp)) {
+    pq_note(f, len, false, std::string());
+    return false;
+  }
+  if (!out) return true;
+  uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    delay(40);
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    const std::string &rx = b->rx;   // Meldungen kommen in Stuecken; vollstaendige Rahmen heraussuchen
+    for (size_t i = 0; i + 7 <= rx.size(); i++) {
+      const uint8_t *d = (const uint8_t *)rx.data() + i;
+      size_t fl = (size_t)d[2] + 7;
+      if (d[0] != atp::PRE || i + fl > rx.size() || !atp::frame_ok(d, fl)) continue;
+      if (d[1] == atp::FROM_HEATER && d[4] == cmd) {
+        out->assign((const char *)d + 5, d[2]);
+        return true;
+      }
+      i += fl - 1;
+    }
+  }
+  Lock l;
+  Bat *b = find_mac(mac);
+  pq_note(f, len, true, b ? b->rx : std::string());
+  return false;
+}
+// Statusdaten (st, mind. 10 Byte) und Einstellungen (se, 6 Byte oder leer) in HeatVals
+static void at_vals(const std::string &st, const std::string &se, HeatVals &h) {
+  auto u = [&](size_t i) -> uint8_t { return (uint8_t)st[i]; };
+  uint8_t s = u(9);
+  h.on = atp::is_on(s) ? 1 : 0;
+  h.step = s == atp::ST_OFF ? 0 : s == atp::ST_STARTING ? 2 : s == atp::ST_RUN ? 3 : s == atp::ST_STOPPING ? 4
+         : s == atp::ST_TEST ? 1 : s == atp::ST_VENT ? 6 : -1;
+  h.err = u(2);
+  h.volt = (u(5) << 8 | u(6)) / 10.0f;
+  h.cab = u(4) != atp::T_NONE ? (float)(int8_t)u(4) : (float)(int8_t)u(3);   // externer Fuehler, sonst Heizung
+  int fl = atp::flame_c(u(7), u(8));
+  h.kase = fl > -1000 ? (float)fl : NAN;
+  if (se.size() >= 6) {
+    if ((uint8_t)se[2] == atp::M_POWER) {
+      h.mode = 1;
+      h.level = (uint8_t)se[5] <= 9 ? (uint8_t)se[5] + 1 : -1;   // Leistung 0..9 = Stufe 1..10
+    } else {
+      h.mode = 2;
+      h.set = (uint8_t)se[3] >= 1 && (uint8_t)se[3] <= 30 ? (uint8_t)se[3] : -1;
+    }
+  }
+}
+static bool at_poll(const std::string &mac, NimBLERemoteCharacteristic *wr, int w_pwr, int w_lvl, int w_tmp) {
+  at_ask(mac, wr, 0x1C, nullptr, 0, nullptr);   // Begruessung wie das Bedienteil nach dem Einschalten
+  delay(150);
+  std::string st, se;
+  bool have_se = at_ask(mac, wr, atp::C_SET, nullptr, 0, &se) && se.size() >= 6;   // leer = Einstellungen lesen
+  if (!at_ask(mac, wr, atp::C_STATUS, nullptr, 0, &st) || st.size() < 10) {
+    logf("Autoterm: keine Statusmeldung – Adapter mit der Heizung verbunden? App noch verbunden?");
+    return false;
+  }
+  HeatVals h;
+  at_vals(st, have_se ? se : std::string(), h);
+  uint8_t s = (uint8_t)st[9];
+  bool sent = false;
+  int keep_pwr = w_pwr;   // Wunsch, der erst spaeter erledigt werden kann, nicht loeschen
+  bool chg_t = w_tmp >= 1 && w_tmp <= 36, chg_l = !chg_t && w_lvl >= 1 && w_lvl <= 10;
+  if (w_pwr == 0 && h.on == 1) {
+    sent = at_ask(mac, wr, atp::C_STOP, nullptr, 0, nullptr);
+    logf("Autoterm: ausschalten");
+  } else if (w_pwr == 1 && h.on != 1) {
+    if (h.err) {
+      logf("Autoterm: Fehler %d aktiv – Einschalten gesperrt", h.err);
+    } else if (!have_se) {
+      logf("Autoterm: Einstellungen nicht gelesen – Einschalten erst beim naechsten Versuch");
+      keep_pwr = -2;
+    } else if (s == atp::ST_STOPPING) {
+      logf("Autoterm: kuehlt noch ab – Einschalten danach");
+      keep_pwr = -2;
+    }
+  }
+  if (have_se && h.err == 0 && w_pwr != 0 && (w_pwr == 1 || h.on == 1) && keep_pwr != -2) {
+    // Neue Einstellungen aus den gelesenen: Laufzeit und Lueften so lassen, wie die Heizung sie meldet
+    uint8_t cm = (uint8_t)se[2], ct = (uint8_t)se[3], cp = (uint8_t)se[5];
+    uint8_t nm = cm, nt = ct >= 1 && ct <= 30 ? ct : 20, np = cp <= 9 ? cp : 4;
+    if (chg_l) {
+      nm = atp::M_POWER;
+      np = (uint8_t)(w_lvl - 1);
+    } else if (chg_t) {
+      if (nm == atp::M_POWER) nm = atp::M_HEATER;
+      nt = (uint8_t)(w_tmp < 1 ? 1 : w_tmp > 30 ? 30 : w_tmp);
+    }
+    uint8_t pl[6] = {(uint8_t)se[0], (uint8_t)se[1], nm, nt, (uint8_t)se[4], np};
+    if (w_pwr == 1 && h.on != 1) {
+      // Fuehler am Bedienteil braucht laufend dessen Temperatur (sonst Fehler 30) – beim Start ohne Bedienteil
+      // deshalb den Fuehler der Heizung nehmen
+      if (pl[2] == atp::M_PANEL) pl[2] = atp::M_HEATER;
+      sent = at_ask(mac, wr, atp::C_START, pl, 6, nullptr);
+      logf("Autoterm: einschalten (Betriebsart %d, %d °C, Leistung %d)", pl[2], pl[3], pl[5]);
+    } else if (h.on == 1 && (chg_t || chg_l) && (nm != cm || nt != ct || np != cp)) {
+      sent = at_ask(mac, wr, atp::C_SET, pl, 6, nullptr);
+      logf("Autoterm: Einstellung (Betriebsart %d, %d °C, Leistung %d)", pl[2], pl[3], pl[5]);
+    }
+  }
+  if (sent) {
+    delay(1000);
+    std::string st2, se2;
+    bool s2 = at_ask(mac, wr, atp::C_SET, nullptr, 0, &se2) && se2.size() >= 6;
+    if (at_ask(mac, wr, atp::C_STATUS, nullptr, 0, &st2) && st2.size() >= 10) {
+      h = HeatVals();
+      at_vals(st2, s2 ? se2 : std::string(), h);
+      st = st2;
+    }
+  }
+  {
+    Lock l;
+    if (Bat *b = find_mac(mac)) {
+      const char *e = h.err ? atp::error_name((uint8_t)h.err) : nullptr;
+      const char *p = atp::phase_name((uint8_t)st[0], (uint8_t)st[1]);
+      b->bt_note = e ? e : (!h.err && p) ? p : "";
+    }
+  }
+  if (keep_pwr == -2) return heat_store(mac, h, -2, -2, -2);   // Start verschoben: Wuensche behalten
+  return heat_store(mac, h, w_pwr, w_lvl, w_tmp);
+}
+#endif
+
 static bool heater_poll(const std::string &mac, NimBLERemoteCharacteristic *wr) {
   uint8_t hv, hver;
   uint16_t hdt;
@@ -3645,6 +4680,9 @@ static bool heater_poll(const std::string &mac, NimBLERemoteCharacteristic *wr) 
     }
     return heater_poll_mvp(mac, wr, pin, w_pwr, w_lvl, w_tmp);
   }
+#if BMS_AUTOTERM_ON
+  if (hv == 5) return at_poll(mac, wr, w_pwr, w_lvl, w_tmp);
+#endif
   auto vev = [&](uint8_t cmd, uint16_t arg, uint8_t *p) {
     p[0] = 0xAA; p[1] = 0x55; p[2] = pk / 100; p[3] = pk % 100; p[4] = cmd; p[5] = arg & 0xFF; p[6] = arg >> 8;
     p[7] = (p[2] + p[3] + p[4] + p[5] + p[6]) & 0xFF;
@@ -4221,6 +5259,284 @@ static bool engel_poll(const std::string &mac, NimBLERemoteCharacteristic *wr) {
 }
 #endif
 
+#if BMS_AQUAMETER_ON
+// AquaMeter: Uhrzeit setzen (Tageswechsel), gewuenschte Befehle senden, ab und zu Verlauf/Firmware abfragen und auf
+// eine Statuszeile "v=2|Q|Tank|Kapazitaet|Reserve|l/min|heute|Kal|Impulse|…" warten (schickt das Geraet von selbst).
+static float aq_num(const std::string &s, float def = NAN) {
+  char *e = nullptr;
+  float v = strtof(s.c_str(), &e);
+  return e != s.c_str() && isfinite(v) ? v : def;
+}
+#if BMS_BUETTNER_ON
+// Zustandsautomat des Telit-Terminal-I/O (Büttner / Dometic). Laeuft im BLE-Task (Dauerverbindung), schreibt hier alle
+// Befehle (MTU-Abgleich, Kredite, AEN/NET/RDN, Keepalive) – nie im Notify-Callback. Nur Lesebefehle.
+static void bu_poll(const std::string &mac) {
+  uint8_t st, auth, aen;
+  uint16_t mtuv;
+  bool echo, bye, resp;
+  int16_t tx, rxc;
+  uint32_t t0, ka, now = millis();
+  std::string token;
+  NimBLERemoteCharacteristic *wr, *crd, *mtu;
+  NimBLEClient *cl;
+  {
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return;
+    b->next_poll = now + BU_POLL_MS;
+    st = b->bu_st; auth = b->bu_auth; aen = b->bu_aen; mtuv = b->bu_mtuval; echo = b->bu_mtu_echo; bye = b->bu_bye;
+    tx = b->bu_tx; rxc = b->bu_rxc; t0 = b->bu_t0; ka = b->bu_ka; token = b->pin; resp = b->wr_resp;
+    wr = b->wr; crd = b->bu_crd; mtu = b->bu_mtu; cl = b->client;
+  }
+  if (!wr || !crd) return;
+  if (bye) {   // das Geraet hat mit "+++" getrennt – Verbindung beenden, neu verbunden wird spaeter
+    if (cl && cl->isConnected()) cl->disconnect();
+    Lock l;
+    if (Bat *b = find_mac(mac)) { b->bu_bye = false; b->status = "Getrennt (Zeitueberschreitung) – neuer Versuch"; }
+    return;
+  }
+  // MTU des Geraets unveraendert zurueckschreiben (0009), sobald sie per Indicate kam
+  if (echo && mtu) {
+    uint8_t m[2] = {(uint8_t)(mtuv & 0xFF), (uint8_t)(mtuv >> 8)};
+    mtu->writeValue(m, 2, true);
+    Lock l;
+    if (Bat *b = find_mac(mac)) b->bu_mtu_echo = false;
+  }
+  // Kredite auffuellen: faellt unser Rest <= 32, auf 255 anheben (255 - Rest auf 0003 schreiben)
+  if (st >= 1 && rxc <= 32) {
+    uint8_t g = (uint8_t)(255 - rxc);
+    if (crd->writeValue(&g, 1, true)) {
+      rxc = 255;
+      Lock l;
+      if (Bat *b = find_mac(mac)) b->bu_rxc = 255;
+    }
+  }
+  // pro GATT-Schreibvorgang auf 0001 wird ein Kredit des Geraets verbraucht; vorher pruefen. Verbrauch wird am Ende als
+  // Differenz vom Zaehler abgezogen, damit zwischenzeitlich eingegangene Kredite (Indicate) nicht verloren gehen.
+  int spent = 0;
+  auto send = [&](const char *cmd, size_t len) -> bool {
+    size_t chunks = (len + 19) / 20;
+    if (tx < (int)chunks) return false;   // nicht genug Kredite – spaeter erneut
+    if (!pq_write(wr, (const uint8_t *)cmd, len, resp)) return false;
+    tx -= (int)chunks;
+    spent += (int)chunks;
+    return true;
+  };
+  auto clear_auth = [&]() {   // empfangene Anmelde-Meldung quittieren, aber nur die, die wir gesehen haben
+    Lock l;
+    if (Bat *b = find_mac(mac)) b->bu_auth = 0;
+  };
+  uint8_t nst = st, naen = aen;
+  switch (st) {
+    case 0:   // MTU/Kredite: kurz warten (MTU-Indicate), dann 255 Kredite geben
+      if (now - t0 < 250) break;
+      {
+        uint8_t g = 0xFF;
+        crd->writeValue(&g, 1, true);
+        Lock l;
+        if (Bat *b = find_mac(mac)) b->bu_rxc = 255;
+      }
+      nst = 1;
+      t0 = now;
+      break;
+    case 1:   // 700 ms nach dem Kredit-Geben anmelden
+      if (now - t0 < 700) break;
+      if (token.empty()) {
+        Lock l;
+        if (Bat *b = find_mac(mac)) b->status = "Token noetig (aus der Original-App) – im Feld PIN eintragen";
+        break;
+      }
+      {
+        std::string c = "APP+AEN=" + token;
+        if (send(c.c_str(), c.size())) { nst = 2; naen = aen + 1; t0 = now; }
+      }
+      break;
+    case 2:   // auf MST+AEN warten
+      if (auth == 1) { nst = 3; t0 = now; clear_auth(); }
+      else if (auth == 2) {
+        if (cl && cl->isConnected()) cl->disconnect();
+        Lock l;
+        if (Bat *b = find_mac(mac)) { b->status = "Zugang abgelehnt – Token pruefen"; b->bu_auth = 0; }
+        return;
+      } else if (now - t0 >= 4000) {   // keine/Wartemeldung: erneut senden (App: alle 4 s, nach 6 Versuchen Schluss)
+        if (aen >= 6) {
+          if (cl && cl->isConnected()) cl->disconnect();
+          Lock l;
+          if (Bat *b = find_mac(mac)) b->status = auth == 3 ? "Bitte Anzeige/Einstellungen am Geraet pruefen" : "Keine Antwort auf die Anmeldung";
+          return;
+        }
+        std::string c = "APP+AEN=" + token;
+        if (send(c.c_str(), c.size())) { naen = aen + 1; t0 = now; clear_auth(); }
+      }
+      break;
+    case 3:   // Teilnehmerliste anfordern
+      if (send("APP+NET", 7)) { nst = 4; t0 = now; ka = now; }
+      break;
+    case 4:   // Live-Datenstrom ein
+      if (now - t0 < 300) break;
+      if (send("APP+RDN=1", 9)) { nst = 5; t0 = now; ka = now; }
+      break;
+    case 5:   // laeuft: alle 8 s wachhalten
+      if (now - ka >= 8000) {
+        if (send("APP+NET", 7)) ka = now;
+      }
+      break;
+    default: break;
+  }
+  Lock l;
+  if (Bat *b = find_mac(mac)) {
+    b->bu_st = nst;
+    b->bu_aen = naen;
+    b->bu_t0 = t0;
+    b->bu_ka = ka;
+    b->bu_tx -= spent;   // verbrauchte Kredite abziehen (Indicate konnte zwischendurch welche addieren)
+    if (b->bu_tx < 0) b->bu_tx = 0;
+  }
+}
+#endif
+
+static bool aq_poll(const std::string &mac, NimBLERemoteCharacteristic *wr) {
+  std::vector<std::string> cmds;
+  bool resp, want_hist, want_fw;
+  {
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    resp = b->wr_resp;
+    cmds.swap(b->aq_cmds);
+    want_hist = !b->aq_hist_ms || millis() - b->aq_hist_ms > 3600000UL;
+    want_fw = b->firmware.empty();
+    b->rx.clear();
+  }
+  auto send = [&](const std::string &t) {
+    std::string line = t + "\n";
+    bool ok = pq_write(wr, (const uint8_t *)line.data(), line.size(), resp);
+    if (dbglog_on()) log_w("BMS %s: AquaMeter <- %s%s", mac.c_str(), t.c_str(), ok ? "" : " (abgelehnt)");
+    delay(120);
+    return ok;
+  };
+  time_t now = time(nullptr);
+  bool sent = true;
+  if (now > 1700000000) sent &= send("TIME " + std::to_string((long long)now));
+  for (auto &c : cmds) {
+    sent &= send(c);
+    delay(80);   // App: 180 ms zwischen SET_MAX und SET_LOW
+  }
+  if (want_hist) send("GET_HIST");
+  if (want_fw) send("GET_FW");
+  if (!sent && !cmds.empty()) {   // nicht angekommen: beim naechsten Mal noch einmal
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (b) b->aq_cmds.insert(b->aq_cmds.begin(), cmds.begin(), cmds.end());
+  }
+  bool got_q = false, got_h = false, got_fw = false;
+  uint32_t t0 = millis(), tq = 0;
+  while (millis() - t0 < 8000) {
+    delay(50);
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    size_t nl;
+    while ((nl = b->rx.find('\n')) != std::string::npos) {
+      std::string line = b->rx.substr(0, nl);
+      b->rx.erase(0, nl + 1);
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      if (line.empty()) continue;
+      if (dbglog_on()) log_w("BMS %s: AquaMeter -> %.120s", mac.c_str(), line.c_str());
+      std::vector<std::string> p;
+      size_t s = 0, e;
+      while ((e = line.find('|', s)) != std::string::npos) {
+        p.push_back(line.substr(s, e - s));
+        s = e + 1;
+      }
+      p.push_back(line.substr(s));
+      if (p.size() >= 10 && p[0] == "v=2" && p[1] == "Q") {
+        float cur = aq_num(p[2]), cap = aq_num(p[3]);
+        if (isnan(cur) || isnan(cap)) continue;
+        b->aq_cur = cur;
+        b->aq_max = cap;
+        b->aq_low = aq_num(p[4], 0);
+        b->aq_flow = aq_num(p[5], 0);
+        float today = aq_num(p[6]);
+        if (!isnan(today)) b->aq_today = today;
+        b->aq_cal = p[7] == "1" ? 1 : 0;
+        if (!got_q) tq = millis();
+        got_q = true;
+      } else if (p.size() >= 3 && p[0] == "v=2" && p[1] == "H") {   // Liter je Tag, erster Wert = gestern
+        const std::string &vals = p.size() >= 4 ? p[3] : p[2];
+        float y = aq_num(vals.substr(0, vals.find(',')));
+        if (!isnan(y)) b->aq_yest = std::max(0.0f, y);
+        b->aq_hist_ms = millis();
+        got_h = true;
+      } else if (p.size() >= 2 && p[0] == "FW") {
+        b->firmware = p[1];
+        got_fw = true;
+      }
+    }
+    if (got_q && (got_h || !want_hist) && (got_fw || !want_fw)) break;
+    if (got_q && millis() - tq > 2500) break;   // Verlauf/Firmware kommen nicht: nicht ewig warten
+  }
+  if (!got_q) {
+    Lock l;
+    Bat *b = find_mac(mac);
+    s_pq_diag = "keine Statuszeile (v=2|Q|…) in 8 s";
+    s_pq_rxlen = b ? b->rx.size() : 0;
+  }
+  return got_q;
+}
+
+// AquaMeter-Werte als eigene Kacheln (wie ein Satellit, Gruppe "AquaMeter"): je Geraet Durchfluss, heute, gestern.
+// idx = n * 4 + 1..3 (n = wievielter AquaMeter in der Liste).
+static std::vector<SatPoint> aq_points() {
+  std::vector<SatPoint> r;
+  if (!s_mtx) return r;
+  Lock l;
+  int cnt = 0;
+  for (auto &b : s_bats)
+    if (b.model == BMS_AQUAMETER && !b.remove) cnt++;
+  int n = 0;
+  for (auto &b : s_bats) {
+    if (b.model != BMS_AQUAMETER || b.remove) continue;
+    int32_t age = b.last_ms ? (int32_t)((millis() - b.last_ms) / 1000) : -1;
+    bool fresh = b.has && age >= 0 && age < 120;
+    auto add = [&](int j, const char *what, uint8_t cls, const char *unit, float v) {
+      SatPoint p;
+      p.kind = SP_ANALOG;
+      p.idx = n * 4 + 1 + j;
+      p.id = sat_point_id(p.kind, p.idx);
+      p.name = cnt > 1 ? b.name + " " + tr(what) : std::string(tr(what));
+      p.cls = cls;
+      p.unit = unit;
+      p.ok = fresh && isfinite(v);
+      p.value = p.ok ? roundf(v * 10) / 10 : NAN;
+      p.age_s = age;
+      if (!fresh) p.status = tr("kein Empfang");
+      r.push_back(p);
+    };
+    add(0, "Durchfluss", SC_FLOW, "l/min", b.aq_flow);
+    add(1, "Verbrauch heute", SC_VOLUME, "l", b.aq_today);
+    add(2, "Verbrauch gestern", SC_VOLUME, "l", b.aq_yest);
+    if (++n >= 60) break;
+  }
+  return r;
+}
+static uint32_t aq_version() { return s_ver; }
+static const PtExt AQ_EXT = {AQ_SAT_ID, "AquaMeter (Bluetooth)", aq_points, aq_version, nullptr};
+
+std::string bms_aq_point_key(uint8_t idx) {
+  if (!s_mtx || !idx) return "";
+  Lock l;
+  int n = 0, want = (idx - 1) / 4;
+  for (auto &b : s_bats) {
+    if (b.model != BMS_AQUAMETER || b.remove) continue;
+    if (n++ == want) return BMS_KEY_PREFIX + b.mac;
+  }
+  return "";
+}
+#else
+std::string bms_aq_point_key(uint8_t) { return ""; }
+#endif
+
 void bms_poll_now() {
   std::string mac;
   NimBLERemoteCharacteristic *wr = nullptr;
@@ -4258,6 +5574,12 @@ void bms_poll_now() {
     if (!wr->writeValue(REQ, 3, resp)) logf("Super B: Anfrage nicht gesendet");
     return;
   }
+#if BMS_BUETTNER_ON
+  if (model == BMS_BUETTNER) {   // Büttner / Dometic: Dauerverbindung, Telit-Zustandsautomat laeuft in bu_poll
+    bu_poll(mac);
+    return;
+  }
+#endif
   // Abgefragte Akkus nach der Abfrage trennen (auch bei Fehlern), naechste Verbindung in PQ_POLL_MS
   struct AfterPoll {
     std::string mac;
@@ -4268,11 +5590,16 @@ void bms_poll_now() {
         Bat *b = find_mac(mac);
         if (!b || !b->polled()) return;
         c = detach(*b);
-        b->next_try = millis() + (b->model == BMS_INDUS ? INDUS_POLL_MS : PQ_POLL_MS);
+        uint32_t gap = b->model == BMS_INDUS ? INDUS_POLL_MS : PQ_POLL_MS;
+        if (b->model == BMS_AQUAMETER && b->aq_flow > 0) gap = AQ_FLOW_POLL_MS;   // Wasser laeuft: oefter nachsehen
+        b->next_try = millis() + gap;
       }
       kill(c);
     }
   } after_poll{mac};
+#if BMS_CTEK_ON
+  if (model == BMS_CTEK) return;   // CTEK liest alles schon im Connect; hier nur trennen (AfterPoll)
+#endif
   bool ok = false;
   float soc = NAN, v = NAN, a = NAN, temp = NAN;
   int cyc = -1, cap = 0;
@@ -5349,9 +6676,502 @@ void bms_poll_now() {
       ok = v > 5 && v < 70 && soc <= 100;
     }
 #endif
+#if BMS_ECTIVE_ON
+  } else if (model == BMS_ECTIVE) {
+    // "OK" an den Schreibkanal (2AF1) schreiben; der Regler streamt daraufhin einen 39-stelligen ASCII-Dezimalrahmen
+    // (20+19 Zeichen). Zeichenweise auswerten (Zuordnung aus der App com.xuaya.olyssolar, EIGENE Umsetzung):
+    //  [0..2] Ladestrom /10 A, [3..5] Batteriespannung /10 V, [6..8] PV-Leistung W, [9..13] geladene Ah,
+    //  [14..19] geladene Energie Wh, [20..22] PV-Spannung /10 V, [23]/[24] Ladezustand (0/0=laedt, 0/1=voll),
+    //  [25..28] Alarme (Regler heiss / Batterie Ueber- / PV Ueber- / Batterie Unterspannung), [29] Last an,
+    //  [30..32] Laststrom /10 A, [33..35] Lastspannung /10 V, [36..38] Lastleistung W. BETA, an keinem Geraet getestet.
+    NimBLERemoteCharacteristic *wr = nullptr;
+    {
+      Lock l;
+      if (Bat *b = find_mac(mac)) { wr = b->wr; b->rx.clear(); }
+    }
+    if (wr) {
+      const uint8_t ok[2] = {'O', 'K'};
+      pq_write(wr, ok, 2, false);
+    }
+    for (uint32_t t0 = millis(); millis() - t0 < 3000;) {   // bis 3 s auf einen vollen Rahmen (20+19) warten
+      delay(60);
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      if (b->rx.size() >= 60) break;
+    }
+    std::string rx;
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      rx = b->rx;
+    }
+    // ersten Lauf aus >=39 aufeinanderfolgenden ASCII-Ziffern suchen (das Geraet sendet den Rahmen ohne Trennzeichen)
+    std::string f;
+    for (size_t i = 0; i < rx.size(); i++) {
+      if (isdigit((uint8_t)rx[i])) {
+        f += rx[i];
+        if (f.size() >= 39) break;
+      } else {
+        f.clear();
+      }
+    }
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return;
+    b->last_ms = millis();
+    if (dbglog_on() && !rx.empty()) {
+      std::string hx;
+      char t[3];
+      for (size_t i = 0; i < rx.size() && i < 240; i++) {
+        snprintf(t, sizeof(t), "%02X", (uint8_t)rx[i]);
+        hx += t;
+      }
+      log_w("BMS %s: ECTIVE <- %s (Ziffern: %s)", mac.c_str(), hx.c_str(), f.c_str());
+    }
+    if (f.size() >= 39) {
+      auto num = [&](int a, int n) { return atoi(f.substr(a, n).c_str()); };
+      ex = Extra();
+      ex.in_v = num(3, 3) / 10.0f;      // Batteriespannung = Ausgang des Reglers
+      ex.in_a = num(0, 3) / 10.0f;      // Ladestrom in den Akku
+      ex.pv_v = num(20, 3) / 10.0f;
+      ex.pv_w = num(6, 3);
+      ex.load_a = num(30, 3) / 10.0f;
+      ex.load_w = num(36, 3);
+      ex.yield_wh = num(14, 6);         // geladene Energie gesamt
+      bool full = (f[23] == '0' && f[24] == '1');
+      bool chg = (f[23] == '0' && f[24] == '0');
+      ex.state = full ? 5 : chg ? 3 : 0;   // voll (Erhaltung) / laedt (Bulk) / nicht laden
+      std::string note = "geladen " + std::to_string(num(9, 5)) + " Ah";
+      uint32_t al = 0;
+      if (f[25] != '0') { note += ", Regler heiß"; al |= 0x08; }
+      if (f[26] != '0') { note += ", Batterie Überspannung"; al |= 0x01; }
+      if (f[27] != '0') { note += ", PV Überspannung"; al |= 0x02; }
+      if (f[28] != '0') { note += ", Batterie Unterspannung"; al |= 0x04; }
+      b->volt = ex.in_v;
+      b->amp = ex.in_a;
+      b->ex = ex;
+      b->alarms = al;
+      b->bt_note = note;
+      b->flags = al ? 0 : 0x01;
+      b->has = true;
+      b->status = "Verbunden";
+    } else {
+      b->flags = 0;
+      b->status = !wr ? "Kein Schreibkanal (2AF1)" : rx.empty() ? "Keine Daten" : "Rahmen unvollständig";
+      if (!b->has) logf("%s: ECTIVE – %s", b->name.c_str(), b->status.c_str());
+    }
+    s_ver++;
+    return;   // selbst abgeschlossen: gemeinsamen Abschluss überspringen
+#endif
+#if BMS_INTACT_ON
+  } else if (model == BMS_INTACT) {
+    // intAct Battery-Guard: auf den Notify-Wert warten (Byte 1-2 = mV LE). Batterietyp (6/12/24 V) aus der Hoehe,
+    // Ladezustand grob aus der Ruhespannung (Blei) – nur Schaetzung. BETA, an keinem Geraet getestet. Nur Lesen.
+    {
+      Lock l;
+      if (Bat *b = find_mac(mac)) b->rx.clear();
+    }
+    float volt = NAN;
+    for (uint32_t t0 = millis(); millis() - t0 < 3000;) {   // der Sender meldet von selbst; bis 3 s warten
+      delay(60);
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      if (b->rx.size() >= 3) {
+        const uint8_t *p = (const uint8_t *)b->rx.data();
+        size_t off = b->rx.size() - 3;   // jüngsten 3-Byte-Rahmen nehmen
+        volt = ((uint16_t)p[off + 1] | (uint16_t)p[off + 2] << 8) / 1000.0f;
+        break;
+      }
+    }
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return;
+    b->last_ms = millis();
+    if (isfinite(volt) && volt > 1.0f) {
+      int type = volt < 9.0f ? 6 : volt < 18.0f ? 12 : 24;
+      float n = volt * 12.0f / type;                 // auf 12-V-Ebene normiert
+      int soc = (int)lroundf((n - 11.8f) / (12.7f - 11.8f) * 100.0f);
+      soc = soc < 0 ? 0 : soc > 100 ? 100 : soc;
+      const char *st = n < 12.03f ? "tiefentladen" : n < 12.09f ? "entladen" : n < 12.51f ? "teilgeladen" : "geladen";
+      b->volt = volt;
+      b->soc = soc;
+      b->bt_note = std::string(st) + " (" + std::to_string(type) + " V)";
+      b->flags = 0x01 | (soc <= 10 ? 0x08 : 0);
+      b->has = true;
+      b->status = "Verbunden";
+    } else {
+      b->flags = 0;
+      b->status = "Keine Spannung empfangen";
+      if (!b->has) logf("%s: intAct – keine Spannung empfangen", b->name.c_str());
+    }
+    s_ver++;
+    return;   // selbst abgeschlossen
+#endif
+#if BMS_TBS_ON
+  } else if (model == BMS_TBS) {
+    // Weg B (QuickLink ueber den Dongle, Dienst 65333333-…). Puffer leeren, NAME-Request + "alles senden" schicken
+    // (neue und alte Firmware), dann ~4 s die vom Geraet gesendeten Live-PGNs sammeln und auswerten (tbsq::parse).
+    // Nur Lesen. BETA, an keinem Geraet getestet. Bei dbglog Roh-Hex zur Kontrolle.
+    NimBLERemoteCharacteristic *wr = nullptr;
+    {
+      Lock l;
+      if (Bat *b = find_mac(mac)) { wr = b->wr; b->rx.clear(); }
+    }
+    if (wr) {
+      uint8_t cmd[24];
+      pq_write(wr, cmd, tbsq::nameReq(cmd), false);
+      delay(300);
+      pq_write(wr, cmd, tbsq::sendAllNew(cmd), false);
+      pq_write(wr, cmd, tbsq::sendAllOld(cmd), false);
+    }
+    for (uint32_t t0 = millis(); millis() - t0 < 4000;) {
+      delay(60);
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      if (b->rx.size() > 560) break;
+    }
+    std::string rx;
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      rx = b->rx;
+    }
+    tbsq::Dev dv;
+    tbsq::parse(rx, dv);
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return;
+    if (dbglog_on() && !rx.empty()) {
+      std::string hx;
+      char t[3];
+      for (size_t i = 0; i < rx.size() && i < 240; i++) {
+        snprintf(t, sizeof(t), "%02X", (uint8_t)rx[i]);
+        hx += t;
+      }
+      log_w("BMS %s: TBS %d Rahmen <- %s", mac.c_str(), dv.frames, hx.c_str());
+    }
+    tbsq::Bank &B = dv.bank[0];
+    b->last_ms = millis();
+    if (B.valid) {
+      bool first = !b->has;
+      b->has = true;
+      if (!isnan(B.soc)) b->soc = (int)lroundf(B.soc);
+      if (!isnan(B.v)) b->volt = B.v;
+      if (!isnan(B.a)) b->amp = B.a;
+      if (!isnan(B.temp)) b->temp = B.temp;
+      if (!isnan(B.soh) && B.soh >= 0 && B.soh <= 100) b->soh = (int)lroundf(B.soh);
+      if (B.cap > 0) b->cap_ah = B.cap;
+      std::string note;
+      if (B.trem != 0xFFFF && B.trem > 0) note = "Restzeit " + std::to_string((unsigned)B.trem) + " min";
+      for (int i = 0; i < dv.errc; i++) {
+        if (!note.empty()) note += ", ";
+        note += tbsq::errorText(dv.err[i]);
+      }
+      b->bt_note = note;
+      b->flags = dv.errc == 0 ? 0x01 : 0;
+      b->status = dv.devid ? ("Verbunden (ID " + std::to_string((unsigned)dv.devid) + ")") : "Verbunden";
+      if (first) logf("%s: TBS %.0f %% %.2f V %.2f A (ID %u)", b->name.c_str(), B.valid && !isnan(B.soc) ? B.soc : 0.0f,
+                      isnan(B.v) ? 0.0f : B.v, isnan(B.a) ? 0.0f : B.a, (unsigned)dv.devid);
+    } else {
+      b->flags = 0;
+      b->status = !wr ? "Kein Schreibkanal (CA101/CA102)"
+                      : dv.frames ? "Rahmen empfangen, keine Bankdaten (ePRO?)"
+                                  : "Keine Daten – QuickLink-Dongle/Weg B nötig";
+      if (!b->has) logf("%s: TBS – %s", b->name.c_str(), b->status.c_str());
+    }
+    s_ver++;
+    return;
+#endif
+#if BMS_OFFGRIDTEC_ON
+  } else if (model == BMS_OFFGRIDTEC) {
+    // Nichts senden: der Akku schickt von selbst (die App fragt nie). Puffer leeren (alte Rahmen der letzten
+    // Verbindung), dann bis 8 s auf einen Rahmen mit gueltiger Pruefsumme warten. Nutzdaten Little-Endian:
+    // 0 mV (u32) · 4 mA (i32, + laden) · 8 Kapazitaet mAh (u32; ob Rest oder Nenn ist unklar) · 12 Zyklen · 14 SoC % ·
+    // 16 Temperatur 0,1 K · 18 Schutzbits (HTC HTD LTC LTD OCD OCC LV HV) · 20 AFE (Bit 5 Kurzschluss) · ab 22 Zellen mV
+    {
+      Lock l;
+      if (Bat *b = find_mac(mac)) b->rx.clear();
+    }
+    bool got = false;
+    for (uint32_t t0 = millis(); !got && millis() - t0 < 8000;) {
+      delay(50);
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) break;
+      got = ogt_frame(b->rx, d);
+      if (!got && b->rx.size() > 400) b->rx.erase(0, b->rx.size() - 130);   // Puffer (max. 600) nicht volllaufen lassen
+    }
+    if (!got) {
+      Lock l;
+      Bat *b = find_mac(mac);
+      logf("%s: kein Offgridtec-Rahmen in 8 s (%u Zeichen empfangen)", mac.c_str(), b ? (unsigned)b->rx.size() : 0u);
+      if (b && dbglog_on() && !b->rx.empty()) log_w("BMS %s: Offgridtec roh: %.160s", mac.c_str(), b->rx.c_str());
+    } else if (d.size() == 54) {
+      const uint8_t *q = (const uint8_t *)d.data();
+      auto u16 = [&](int x) -> uint16_t { return q[x] | q[x + 1] << 8; };
+      auto u32 = [&](int x) -> uint32_t { return q[x] | q[x + 1] << 8 | q[x + 2] << 16 | (uint32_t)q[x + 3] << 24; };
+      if (dbglog_on()) {
+        char hx[109];
+        for (int k = 0; k < 54; k++) snprintf(hx + 2 * k, 3, "%02X", q[k]);
+        log_w("BMS %s: Offgridtec-Nutzdaten %s", mac.c_str(), hx);
+      }
+      v = u32(0) / 1000.0f;
+      a = (int32_t)u32(4) / 1000.0f;
+      uint32_t mah = u32(8);
+      if (mah > 0 && mah < 2000000UL) cap = (int)lroundf(mah / 1000.0f);
+      cyc = u16(12);
+      soc = u16(14);
+      uint16_t tk = u16(16);
+      if (tk > 2000 && tk < 4000) temp = ((int)tk - 2731) / 10.0f;
+      alarms = q[18] | ((q[20] & 0x20) ? 0x100u : 0u);
+      for (int k = 0; k < 16; k++) {
+        uint16_t mv = u16(22 + 2 * k);
+        if (mv > 0) cmv.push_back(mv);
+      }
+      ok = v > 5 && v < 70 && soc <= 100;
+    }
+#endif
+#if BMS_SMARTBAT_ON
+  } else if (model == BMS_SMARTBAT) {
+    // Register einzeln abfragen: "+R<Adr><Reg><Anzahl>" XOR Schluessel, Antwort "+RD,<Reg><Daten>" (Little-Endian,
+    // bei Anzahl 3 drittes Byte = Faktor). Typ und Schluessel aus dem urspruenglichen Bluetooth-Namen (in serial
+    // gespeichert, falls der Akku im Panel umbenannt wurde). Typ B = Smart-Battery-Standard, Typ A = Adresse AA.
+    std::string nm;
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      nm = b->serial.empty() ? b->name : b->serial;
+    }
+    bool ta = sb_lower(nm).find("smartbat-a") != std::string::npos;
+    uint8_t key = sb_key(nm);
+    uint8_t rb[3];
+    // -1 keine Antwort, 0 ERR/leer, sonst Anzahl Bytes in rb
+    auto rd = [&](uint8_t reg, uint8_t n) -> int {
+      char t[9];
+      snprintf(t, sizeof(t), "+R%s%02X%02X", ta ? "AA" : "16", reg, n);
+      uint8_t q[8];
+      for (int k = 0; k < 8; k++) q[k] = (uint8_t)t[k] ^ key;
+      s_sb_key = key;
+      s_sb_n = n;
+      for (int attempt = 0; attempt < 3; attempt++)
+        if (pq_ask(mac, wr, q, 8, 9, reg, d, 400)) {
+          if (d.empty()) return 0;
+          for (size_t k = 0; k < d.size() && k < 3; k++) rb[k] = (uint8_t)d[k];
+          return (int)d.size();
+        }
+      return -1;
+    };
+    auto w16 = [&](int got) -> int { return got >= 2 ? rb[0] | rb[1] << 8 : got == 1 ? rb[0] : -1; };
+    auto s16 = [](int w) -> int { return w >= 0x8000 ? w - 0x10000 : w; };
+    auto fac = [&](int got) -> int { return got >= 3 && rb[2] ? rb[2] : 1; };
+    if (!ta) {
+      int g = rd(0x09, 2);
+      if (g >= 2) v = w16(g) / 1000.0f;
+      if ((g = rd(0x0A, 3)) >= 2) a = s16(w16(g)) * fac(g) / 1000.0f;
+      if ((g = rd(0x0D, 1)) >= 1) soc = rb[0];
+      if (full) {
+        if ((g = rd(0x08, 2)) >= 2 && w16(g) > 2000 && w16(g) < 4000) temp = (w16(g) - 2731) / 10.0f;
+        if ((g = rd(0x17, 2)) >= 2) cyc = w16(g);
+        if ((g = rd(0x18, 3)) >= 2 && w16(g) > 0) cap = (int)lroundf(w16(g) * fac(g) / 1000.0f);
+        for (uint8_t r = 0x3F; r >= 0x31; r--) {   // Zelle 1 = 0x3F … Zelle 15 = 0x31; 0/ERR = keine weitere Zelle
+          g = rd(r, 2);
+          if (g < 2 || w16(g) == 0) break;
+          cmv.push_back((uint16_t)w16(g));
+        }
+      }
+    } else {
+      int g = rd(0x02, 2);
+      if (g >= 1) soc = rb[0];
+      int f = -1;
+      if ((g = rd(0x0A, 3)) >= 3) f = rb[2];   // Faktor fuer den Strom (sonst kein Strom, wie die App)
+      if ((g = rd(0x08, 2)) >= 2) v = w16(g) / 1000.0f;
+      if (f > 0 && (g = rd(0x10, 2)) >= 2) a = s16(w16(g)) * f / 1000.0f;
+      if (full) {
+        if ((g = rd(0x0C, 2)) >= 2 && w16(g) > 2000 && w16(g) < 4000) temp = (w16(g) - 2731) / 10.0f;
+        if ((g = rd(0x2C, 2)) >= 2) cyc = w16(g);
+        if ((g = rd(0x3C, 3)) >= 2 && w16(g) > 0) cap = (int)lroundf(w16(g) * fac(g) / 1000.0f);
+      }
+    }
+    if (dbglog_on())
+      log_w("BMS %s: SmartBat Typ %c Schluessel 0x%02X: %.3f V %.3f A %.0f %%", mac.c_str(), ta ? 'A' : 'B', key, v, a, soc);
+    ok = v > 5 && v < 70 && soc >= 0 && soc <= 100;
+#endif
+#if BMS_WATTCYCLE_ON
+  } else if (model == BMS_WATTCYCLE) {
+    // WATT-Protokoll, nur lesen. Anfrage HEAD FLAG 01 03 REG(2) 00 00 [INFO] CRC(2) 0D. Die App probiert Kopf 7E, dann 1E
+    // (an Register 30) und haengt die Pruefsumme mit dem High-Byte zuerst an; ein am Akku getestetes ESPHome-Projekt
+    // schickte 1E mit dem Low-Byte zuerst. Beim ersten Mal alle vier Schreibarten probieren und die passende merken.
+    // Neues Framing (FLAG 01 + INFO-Block) nur, wenn die Antwort auf Register 30 einen Verbindungsmodus hat und VERSION >= 1.
+    int8_t mode = -1, nf = -1;
+    bool info = false;
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      mode = b->wc_mode;
+      nf = b->wc_new;
+      info = b->wc_info;
+    }
+    auto rd = [&](uint16_t reg, int8_t md, bool newf, uint32_t to) -> bool {
+      uint8_t f[24];
+      size_t k = 0;
+      f[k++] = md & 1 ? 0x1E : 0x7E;
+      f[k++] = newf && reg != 30 ? 0x01 : 0x00;
+      f[k++] = 0x01;
+      f[k++] = 0x03;
+      f[k++] = (uint8_t)(reg >> 8);
+      f[k++] = (uint8_t)reg;
+      f[k++] = 0x00;   // LEN: die App sendet beim Lesen immer 00 00
+      f[k++] = 0x00;
+      if (newf && reg != 30) {
+        static const uint8_t INFO[7] = {0x00, 0x05, 0x01, 0x00, 0x20, 0x00, 0x20};
+        if (reg == 140 || reg == 141) {
+          memcpy(f + k, INFO, sizeof(INFO));
+          k += sizeof(INFO);
+        } else {
+          f[k++] = 0x00;
+          f[k++] = 0x00;
+        }
+      }
+      uint16_t c = mb_crc(f, k);
+      f[k++] = md & 2 ? (uint8_t)c : (uint8_t)(c >> 8);
+      f[k++] = md & 2 ? (uint8_t)(c >> 8) : (uint8_t)c;
+      f[k++] = 0x0D;
+      s_wc_reg = reg;
+      return pq_ask(mac, wr, f, k, 10, 0, d, to);
+    };
+    bool found = false;
+    if (mode < 0) {
+      for (int8_t m2 = 0; m2 < 4 && mode < 0; m2++)
+        if (rd(30, m2, false, 1200)) {
+          mode = m2;
+          size_t nb = d.empty() ? 0 : (uint8_t)d[0];
+          nf = !d.empty() && d.size() >= 1 + nb + 2 && s_wc_ver >= 1 ? 1 : 0;
+        }
+      for (int8_t m2 = 0; m2 < 4 && mode < 0; m2++)   // Register 30 unbekannt: gleich die Werte probieren
+        if (rd(140, m2, false, 1500)) {
+          mode = m2;
+          nf = 0;
+        }
+      found = mode >= 0;
+    }
+    auto u16 = [&](size_t o) -> uint16_t { return (uint16_t)((uint8_t)d[o] << 8 | (uint8_t)d[o + 1]); };
+    // Strom: Bit 15 = negativ (entladen), Bit 14 = Wert in 0,1 A (sonst ganze A), Bit 13..0 = Betrag
+    auto cur = [](uint16_t w) -> float {
+      float x = (w & 0x3FFF) / ((w & 0x4000) ? 10.0f : 1.0f);
+      return (w & 0x8000) ? -x : x;
+    };
+    auto tmp = [](uint16_t r) -> float { return ((int)r - 2730) / 10.0f; };
+    int soh = -1;
+    bool got = mode >= 0 && rd(140, mode, nf == 1, 2500);
+    if (mode >= 0 && !got && rd(140, mode, nf != 1, 2500)) {   // andere Rahmenart probieren
+      got = true;
+      nf = nf == 1 ? 0 : 1;
+    }
+    if (got && d.size() >= 1) {
+      // Register 140: N · N Zellen (mV) · M · MOS-, Platinen- und M-2 Zelltemperaturen ((roh - 2730) / 10 °C) · Strom ·
+      // Spannung /100 · Rest /10 Ah · Voll /10 Ah · Zyklen · Nenn /10 Ah · SoC % · [SoH % …]
+      size_t p = 0, n = d.size();
+      uint8_t nc = (uint8_t)d[p++];
+      if (nc >= 1 && nc <= 32 && p + 2u * nc + 1 <= n) {
+        std::vector<uint16_t> cells;
+        for (int k = 0; k < nc; k++, p += 2) cells.push_back(u16(p));
+        uint8_t nt = (uint8_t)d[p++];
+        if (nt >= 2 && nt <= 16 && p + 2u * nt + 14 <= n) {
+          float sum = 0;
+          int cnt = 0;
+          for (int k = 2; k < nt; k++, cnt++) sum += tmp(u16(p + 2 * k));
+          temp = cnt ? sum / cnt : tmp(u16(p + 2));   // Zellfuehler, sonst Platine
+          p += 2u * nt;
+          a = cur(u16(p));
+          v = u16(p + 2) / 100.0f;
+          rem_ah = u16(p + 4) / 10.0f;
+          float full_ah = u16(p + 6) / 10.0f, design_ah = u16(p + 10) / 10.0f;
+          cyc = u16(p + 8);
+          soc = u16(p + 12);
+          p += 14;
+          if (p + 2 <= n) soh = u16(p);
+          cap = (int)lroundf(design_ah > 0 ? design_ah : full_ah);
+          cmv = cells;
+          ok = v > 5 && v < 70 && soc >= 0 && soc <= 100;
+        }
+      }
+      if (!ok) {
+        char hx[100] = "";
+        for (size_t k = 0; k < d.size() && k < 32; k++) snprintf(hx + 3 * k, 4, "%02X ", (uint8_t)d[k]);
+        s_pq_diag = "Register 140: " + std::to_string(d.size()) + " Byte " + hx;
+      }
+    }
+    // Register 141: N · N Zellzustaende · M · M Temperaturzustaende · Ladestrom-, Spannungs-, Entladestrom-Zustand · Modus ·
+    // Status 1 (Schutz Spannung/Strom) · Status 2 (Schutz Temperatur) · Status 3 (Bit 1 Lade-MOS, Bit 2 Entlade-MOS) ·
+    // frei · Status 5 (Fehler) · 2 frei · Warnung 1 · Warnung 2 · Balancing
+    if (ok && rd(141, mode, nf == 1, 2000) && d.size() >= 2) {
+      size_t p = 0, n = d.size();
+      p += 1 + (uint8_t)d[0];
+      if (p < n) {
+        p += 1 + (uint8_t)d[p];
+        if (p + 13 <= n) {
+          const uint8_t *s = (const uint8_t *)d.data() + p + 4;
+          alarms = s[0] | s[1] << 8 | (uint32_t)s[4] << 16;   // Schutzabschaltungen und Fehler (Warnungen nicht)
+          chg_on = s[2] & 0x02;
+          dis_on = s[2] & 0x04;
+          if (dbglog_on())
+            log_w("BMS %s: WattCycle Modus %u, Status %02X %02X %02X %02X, Warnung %02X %02X", mac.c_str(), s[-1], s[0], s[1],
+                  s[2], s[4], s[7], s[8]);
+        }
+      }
+    }
+    // Register 146 (einmal): Firmware, Hersteller, Seriennummer je 20 Zeichen
+    std::string fw, manu, sn;
+    bool info_new = false;
+    if (ok && !info && rd(146, mode, nf == 1, 2000)) {
+      auto str = [&](size_t at) -> std::string {
+        std::string r;
+        for (size_t k = at; k < at + 20 && k < d.size() && d[k]; k++)
+          if ((uint8_t)d[k] >= 0x20 && (uint8_t)d[k] < 0x7F) r.push_back(d[k]);
+        while (!r.empty() && r.back() == ' ') r.pop_back();
+        return r;
+      };
+      fw = str(0);
+      manu = str(20);
+      sn = str(40);
+      info = info_new = true;
+    }
+    {
+      Lock l;
+      Bat *b = find_mac(mac);
+      if (!b) return;
+      if (found)
+        logf("%s: WattCycle antwortet auf Kopf %s, Pruefsumme %s, %s Framing", b->name.c_str(), mode & 1 ? "1E" : "7E",
+             mode & 2 ? "Low-Byte zuerst" : "High-Byte zuerst", nf == 1 ? "neues" : "altes");
+      if (!ok && mode >= 0 && !got) mode = -1;   // gar keine Antwort mehr: beim naechsten Mal neu suchen
+      b->wc_mode = mode;
+      b->wc_new = nf;
+      b->wc_info = info;
+      if (ok && soh >= 0 && soh <= 100) b->soh = soh;
+      if (info_new) {
+        if (!fw.empty()) b->firmware = fw;
+        if (!sn.empty()) b->serial = sn;
+        logf("%s: WattCycle Firmware \"%s\", Hersteller \"%s\", Seriennummer \"%s\"", b->name.c_str(), fw.c_str(), manu.c_str(),
+             sn.c_str());
+      }
+    }
+    if (dbglog_on())
+      log_w("BMS %s: WattCycle %.2f V %.1f A %.0f %% %u Zellen", mac.c_str(), v, a, soc, (unsigned)cmv.size());
+#endif
 #if BMS_HEATER_ON
   } else if (model == BMS_HEATER) {
     ok = heater_poll(mac, wr);
+#endif
+#if BMS_AQUAMETER_ON
+  } else if (model == BMS_AQUAMETER) {
+    ok = aq_poll(mac, wr);
 #endif
 #if BMS_FRIDGE_ON
   } else if (model == BMS_FRIDGE) {
@@ -5459,11 +7279,14 @@ void bms_poll_now() {
   }
   b->silent = 0;
   if (model == BMS_HEATER || model == BMS_FRIDGE || model == BMS_INDUS || model == BMS_TRUMA_C44 ||
-      model == BMS_TRUMA_C69 || model == BMS_CFX || model == BMS_ENGEL) {   // Werte hat *_poll schon eingetragen
+      model == BMS_TRUMA_C69 || model == BMS_CFX || model == BMS_ENGEL || model == BMS_AQUAMETER) {   // Werte hat *_poll schon eingetragen
+    if (model == BMS_AQUAMETER && !b->has)
+      logf("%s: Tank %.1f von %.0f l, Reserve %.0f l, heute %.1f l", b->name.c_str(), b->aq_cur, b->aq_max, b->aq_low, b->aq_today);
     b->has = true;
     b->last_ms = millis();
     int lv = 0;
     if (model == BMS_INDUS) bms_indus_msg(b->in.err, &lv);
+    if (model == BMS_AQUAMETER && b->aq_low > 0 && b->aq_cur <= b->aq_low) lv = 1;   // Reserve erreicht
     b->flags = (model == BMS_HEATER ? b->ht_err == 0 : lv == 0) ? 0x01 : 0;
     b->status = "Verbunden";
     s_ver++;
@@ -5533,6 +7356,9 @@ void bms_begin() {
   if (s_mtx) return;
   s_mtx = xSemaphoreCreateRecursiveMutex();
   load();
+#if BMS_AQUAMETER_ON
+  pt_ext_add(&AQ_EXT);
+#endif
 #if BMS_ECOFLOW_ON
   {
     Preferences p;
@@ -5546,6 +7372,9 @@ void bms_begin() {
   for (auto &b : s_bats) b.next_try = now + 15000;   // erst nach dem Start von WLAN und Display
 #if WITH_CAN && BMS_CANBAT_ON
   if (can_available()) can_subscribe(0x350, 0x7F0, cb_frame);   // 0x350..0x35F (laeuft nur, wenn CAN an ist)
+#endif
+#if WITH_NBUS && BMS_NBUS_ON
+  nbus_set_handler(nb_frame);   // Büttner / Dometic am N-BUS-Kabel (läuft nur, wenn der N-BUS eingeschaltet ist)
 #endif
 }
 
@@ -5653,6 +7482,26 @@ static BmsInfo info_of(const Bat &b) {
     i.sm_mode = b.sm_meta ? b.sm_mode : 0;
   }
   i.note = b.bt_note;
+  if (b.model == BMS_AQUAMETER) {   // Tank 1 = Inhalt, Unterzeile "63,4 von 100 l"
+    if (b.has && isfinite(b.aq_cur) && b.aq_max > 0) {
+      i.tank_pct[0] = std::min(100, std::max(0, (int)lroundf(b.aq_cur / b.aq_max * 100)));
+      i.tank_raw[0] = i.tank_pct[0];
+      i.tank_l = b.aq_cur;
+      char t[48];
+      snprintf(t, sizeof(t), "%.1f %s %.0f l", b.aq_cur, tr("von"), b.aq_max);
+      if (UI_DECIMAL_COMMA)
+        for (char *q = t; *q; q++)
+          if (*q == '.') *q = ',';
+      i.note = t;
+    }
+    if (isfinite(b.aq_max)) i.tank_cap_l = b.aq_max;
+    i.tank_kind = 1;   // Frischwasser
+    i.aq_flow = b.aq_flow;
+    i.aq_today = b.aq_today;
+    i.aq_yest = b.aq_yest;
+    i.aq_low = b.aq_low;
+    i.aq_cal = b.aq_cal;
+  }
   if (b.model == BMS_INDUS) {   // Schwarz-, Grau-, Frischwasser als Tank-Kanaele, Meldung als Hinweis
     i.in = b.in;
     i.tank_names = 1;
@@ -5794,6 +7643,9 @@ void bms_discovery_start() {
 #if WITH_RS485 && BMS_RS485_ON
   rw_discovery();
 #endif
+#if WITH_NBUS && BMS_NBUS_ON
+  nb_discovery();
+#endif
 }
 
 bool bms_discovery_running() { return s_disc_until != 0; }
@@ -5812,11 +7664,21 @@ std::vector<BmsFound> bms_found() {
   return out;
 }
 
+void bms_note_foreign(const std::string &mac_in) {
+  std::string mac = lower(mac_in);
+  Lock l;
+  Bat *b = find_mac(mac);
+  if (b && !b->foreign && !b->adv_only()) mark_foreign(*b);
+}
+
 std::string bms_add(const std::string &mac_in, uint8_t addr_type, const std::string &name, BmsModel model,
                     int capacity_ah, int cells) {
   std::string mac = lower(mac_in);
   if (mac.size() != 17) return "Ungültige Adresse";
+  if (name.rfind("SRG-1-WAVE", 0) == 0) return "Das ist ein Rotarex-DIMES-Gassensor – bitte unter Gas einrichten";
   Lock l;
+  for (auto &x : s_seen)
+    if (x.mac == mac && (x.name.rfind("SRG-1-WAVE", 0) == 0 || x.svc.find("2b67836a") != std::string::npos)) return "Das ist ein Rotarex-DIMES-Gassensor – bitte unter Gas einrichten";
   if (find_mac(mac)) return "Dieses Gerät ist schon eingerichtet";
   size_t n = 0;
   for (auto &b : s_bats) n += !b.remove;
@@ -5836,6 +7698,14 @@ std::string bms_add(const std::string &mac_in, uint8_t addr_type, const std::str
         b.ef_enc = f.enc;
       }
     if (b.serial.size() < 8) return "EcoFlow bitte über „Power Stations suchen“ hinzufügen (Seriennummer nötig)";
+  }
+  if (b.model == BMS_SMARTBAT) {   // Schluessel haengt am Bluetooth-Namen -> Originalnamen merken (Umbenennen erlaubt)
+    std::string orig = name;
+    for (auto &f : s_found)
+      if (f.mac == mac && !f.name.empty()) orig = f.name;
+    for (auto &x : s_seen)
+      if (x.mac == mac && !x.name.empty()) orig = x.name;
+    b.serial = orig.substr(0, 32);
   }
   b.next_try = millis() + 2000;
   s_bats.push_back(b);
@@ -5979,6 +7849,43 @@ bool bms_heater_cmd(const std::string &mac, int what, int value) {
   logf("%s: %s %d angefordert", b->name.c_str(), what == 0 ? "Ein/Aus" : what == 1 ? "Stufe" : "Soll-°C", value);
   return want_now(b);
 }
+bool bms_water_cmd(const std::string &mac, const char *how, float v) {
+  if (!s_mtx || !how) return false;
+#if BMS_REMOTE
+  if (!is_local(mac)) {
+    char f[80];
+    snprintf(f, sizeof(f), "\"op\":\"aqua\",\"how\":\"%s\",\"v\":%.1f", how, v);
+    return panelsat_dev_cmd(BMS_KEY_PREFIX + lower(mac), f);
+  }
+#endif
+  Lock l;
+  Bat *b = find_mac(lower(mac));
+  if (!b || b->model != BMS_AQUAMETER) return false;
+  char c[32];
+  std::string h = how;
+  if (h == "fill") {
+    snprintf(c, sizeof(c), "FULL");
+    if (isfinite(b->aq_max)) b->aq_cur = b->aq_max;
+  } else if (h == "add" && v > 0 && v <= 10000) {
+    snprintf(c, sizeof(c), "ADJ %.1f", v);
+    if (isfinite(b->aq_cur)) b->aq_cur += v;
+  } else if (h == "setl" && v >= 0 && v <= 10000 && isfinite(b->aq_cur)) {   // Geraet kennt nur "um x aendern"
+    snprintf(c, sizeof(c), "ADJ %.1f", v - b->aq_cur);
+    b->aq_cur = v;
+  } else if (h == "size" && v >= 1 && v <= 10000) {
+    snprintf(c, sizeof(c), "SET_MAX %.1f", v);
+    b->aq_max = v;
+  } else if (h == "low" && v >= 0 && v <= 10000) {
+    snprintf(c, sizeof(c), "SET_LOW %.1f", v);
+    b->aq_low = v;
+  } else {
+    return false;
+  }
+  if (b->aq_cmds.size() >= 6) b->aq_cmds.erase(b->aq_cmds.begin());
+  b->aq_cmds.push_back(c);
+  logf("%s: %s angefordert", b->name.c_str(), c);
+  return want_now(b);
+}
 bool bms_fridge_cmd(const std::string &mac, int what, int value) {
   if (!s_mtx) return false;
 #if BMS_REMOTE
@@ -6094,6 +8001,8 @@ std::string bms_value_text(const BmsInfo &b) {
       return s;
     }
     case BMS_DEV_TANK: {   // "T1 63 %  ·  T2 12 %" bzw. iNDUS "Schwarz 40 %  ·  Grau 12 %"
+      if (b.model == BMS_AQUAMETER)   // "63 %  ·  63,4 von 100 l"
+        return b.tank_pct[0] >= 0 ? std::to_string(b.tank_pct[0]) + " %" + dot + b.note : std::string("–");
       std::string s;
       for (int k = 0; k < BMS_TANKS; k++)
         if (b.tank_pct[k] >= 0)
@@ -6120,7 +8029,7 @@ std::string bms_cells_text(const BmsInfo &b) {
   if (b.cells_mv.empty()) return "";
   std::string s = fnum(lo / 1000.0f, 3, "");
   while (!s.empty() && s.back() == ' ') s.pop_back();
-  return s + "–" + fnum(hi / 1000.0f, 3, "V") + "  ·  Î " + std::to_string(hi - lo) + " mV";
+  return s + "–" + fnum(hi / 1000.0f, 3, "V") + "  ·  " + std::to_string(hi - lo) + " mV";
 }
 
 // Jede Zelle einzeln ("Zelle 1", "3,312 V (min)") – fuer Uebersichten mit Zeilen (CYD, rundes Panel)
@@ -6158,7 +8067,10 @@ std::vector<std::pair<std::string, std::string>> bms_rows(const BmsInfo &b) {
     add("Brennkammer", fnum(b.ht_case, 0, "°C"));
     add("Spannung", fnum(b.volt, 1, "V"));
     if (b.ht_co >= 0) add("CO", std::to_string(b.ht_co) + " ppm");
-    add("Fehler", b.ht_err ? std::string("E") + std::to_string(b.ht_err) : std::string("keiner"));
+    // Autoterm: Fehlertext bzw. Phase aus der Meldung der Heizung (BmsInfo.note)
+    add("Fehler", b.ht_err ? std::string("E") + std::to_string(b.ht_err) + (b.note.empty() ? "" : std::string(" – ") + tr(b.note.c_str()))
+                           : std::string(tr("keiner")));
+    if (!b.ht_err && !b.note.empty()) add("Phase", tr(b.note.c_str()));
     return r;
   }
   if (b.dev == BMS_DEV_FRIDGE) {
@@ -6202,6 +8114,18 @@ std::vector<std::pair<std::string, std::string>> bms_rows(const BmsInfo &b) {
         add(CART[k], x.cart[k] == -1 ? std::string(tr("nicht eingesetzt")) : x.cart[k] == -2 ? std::string("?") : std::to_string(x.cart[k]) + " %");
     if (isfinite(b.volt)) add("Versorgung", fnum(b.volt, 1, "V"));
     if (isfinite(b.temp)) add("Temperatur", fnum(b.temp, 1, "°C"));
+    return r;
+  }
+  if (b.model == BMS_AQUAMETER) {   // Wasserzaehler: Inhalt, Durchfluss, Verbrauch, Reserve
+    bool h = b.has;
+    r.emplace_back("Füllstand", h && b.tank_pct[0] >= 0 ? std::to_string(b.tank_pct[0]) + " %" : std::string("–"));
+    r.emplace_back("Inhalt", h && isfinite(b.tank_l) && isfinite(b.tank_cap_l) ? fnum(b.tank_l, 1, "l") + " / " + fnum(b.tank_cap_l, 0, "l") : std::string("–"));
+    r.emplace_back("Durchfluss", h ? fnum(b.aq_flow, 2, "l/min") : std::string("–"));
+    r.emplace_back("Verbrauch heute", h ? fnum(b.aq_today, 1, "l") : std::string("–"));
+    if (isfinite(b.aq_yest)) r.emplace_back("Verbrauch gestern", fnum(b.aq_yest, 1, "l"));
+    if (isfinite(b.aq_low) && b.aq_low > 0)
+      r.emplace_back("Reserve", fnum(b.aq_low, 0, "l") + (isfinite(b.tank_l) && b.tank_l <= b.aq_low ? std::string("  ·  ") + tr("erreicht") : std::string()));
+    if (b.aq_cal == 1) r.emplace_back("Kalibrierung", tr("läuft"));
     return r;
   }
   if (b.dev == BMS_DEV_TANK) {   // je Kanal Fuellstand (Rohwert) und Temperatur

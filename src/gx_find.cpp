@@ -284,6 +284,7 @@ bool gx_find_start(GxFound on_found) {
   set_status("Suche …");
   if (xTaskCreate(find_task, "gxfind", 6144, nullptr, 2, nullptr) != pdPASS) {
     s_running = false;
+    s_last_ms = millis() | 1;   // Speichermangel: die Ueberwachung versucht es erst in 10 min wieder (nicht im Takt)
     set_status("Suche konnte nicht starten (Speicher).");
     return false;
   }
