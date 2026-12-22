@@ -140,6 +140,11 @@
 #ifndef BMS_ENGEL_ON
 #define BMS_ENGEL_ON 1
 #endif
+// Iceco Zwei-Zonen-Kuehlbox (Bluetooth, ASCII, Dienst FFF0): Soll je Zone, Ein/Aus, Ist, Spannung. BETA, ungetestet.
+// Protokollwissen aus jeremyroe/HA-Iceco-Integration (MIT), eigene Umsetzung. docs/protokolle/iceco_ble.md
+#ifndef BMS_ICECO_ON
+#define BMS_ICECO_ON 1
+#endif
 // Thetford iNDUS (Toilette mit Grau-/Schwarzwassertank, Dosierung, optional Frischwasser): verbinden, lesen, trennen –
 // nur lesend. BETA, UNGETESTET. docs/protokolle/thetford_indus_ble.md. Nicht im Mini-Display (Platz).
 #ifndef BMS_INDUS_ON
@@ -333,7 +338,8 @@ enum BmsModel : uint8_t {
   BMS_CTEK = 51,       // CTEK Battery Sense (Dienst 812CA8ED, Unlock MD5(Salt+Code), Spannung/Temperatur), nur lesen, BETA
   BMS_ECTIVE = 52,     // ECTIVE / Olys / Antarion Solar (Dienst 18F0, "OK" an 2AF1, 39-Ziffern-ASCII-Rahmen), nur lesen, BETA
   BMS_TBS = 53,        // Enerdrive ePRO / TBS (QuickLink-Dienst 65333333-…, Weg B); Weg A = Renogy Laderegler. BETA
-  BMS_INTACT = 54      // intAct Battery-Guard GL10 ("BLE-VoltageCheck", Service 1814/2A53, nur Spannung), nur lesen, BETA
+  BMS_INTACT = 54,     // intAct Battery-Guard GL10 ("BLE-VoltageCheck", Service 1814/2A53, nur Spannung), nur lesen, BETA
+  BMS_ICECO = 55       // Iceco Zwei-Zonen-Kuehlbox (Dienst FFF0, ASCII, Dauerverbindung), BETA
 };
 
 // Geraeteart (bestimmt die Kachel: Akku/Shunt = Batteriewaechter, sonst Solar, Ladebooster, Wechselrichter)

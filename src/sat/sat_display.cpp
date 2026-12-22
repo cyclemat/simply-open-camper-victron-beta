@@ -64,7 +64,7 @@
 #else
 // ---------------------------------------------------------------- Hardware: ESP32-2432S028R
 // Display ILI9341 an HSPI (SCK 14, MOSI 13, MISO 12, CS 15, DC 2), Licht GPIO 21.
-// Touch XPT2046 an eigenem SPI (CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36). RGB-LED 4/16/17 (Low = an).
+// Touch XPT2046 per Software-SPI (CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36) – VSPI gehoert dem SD-Slot. RGB-LED 4/16/17 (Low = an).
 #endif
 #ifndef SAT_TOUCH_XMIN
 #define SAT_TOUCH_XMIN 300    // Rohwerte des Touch-Controllers an den Raendern – bei Bedarf nachstellen
@@ -240,8 +240,13 @@ class CydDisplay : public lgfx::LGFX_Device {
       c.pin_int = 36;
       c.bus_shared = false;
       c.offset_rotation = 0;
-      c.spi_host = SPI3_HOST;   // VSPI
-      c.freq = 1000000;
+      // Software-SPI an denselben Pins (Victron-Beta #12): am Hardware-SPI (VSPI) haengt auch der SD-Kartenslot
+      // (dbglog_cyd_sd). Jeder Versuch, die Karte einzubinden, legte den MISO-Eingang von VSPI auf GPIO 19 um bzw.
+      // trennte ihn -> der Touch las nur noch Nullen. Host -1 = LovyanGFX-Software-SPI (ab LovyanGFX 1.3.0).
+      // 250 kHz (Halbtakt 2 us): XPT2046 erlaubt bis 2 MHz, ungebremst waere es zu schnell. Gelesen wird nur bei
+      // Beruehrung (IRQ 36 low), 57 Byte = etwa 2 ms.
+      c.spi_host = -1;
+      c.freq = 250000;
       c.pin_sclk = 25;
       c.pin_mosi = 32;
       c.pin_miso = 39;

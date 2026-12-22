@@ -63,6 +63,7 @@ const char *bms_model_text(BmsModel m) {
     case BMS_TRUMA_C69: return "Truma Cooler C69";
     case BMS_CFX: return "Dometic CFX";
     case BMS_ENGEL: return "Engel";
+    case BMS_ICECO: return "Iceco";
     case BMS_BERGER: return "Berger (ASCII)";
     case BMS_OFFGRIDTEC: return "Offgridtec / Topband";
     case BMS_SMARTBAT: return "SmartBat";
@@ -124,6 +125,7 @@ BmsDev bms_dev_of(BmsModel m) {
     case BMS_TRUMA_C44:
     case BMS_TRUMA_C69:
     case BMS_CFX:
+    case BMS_ICECO:
     case BMS_ENGEL: return BMS_DEV_FRIDGE;
     default: return BMS_DEV_BATTERY;
   }
@@ -137,6 +139,7 @@ BmsDev bms_dev_of(BmsModel m) {
 #include <atomic>
 #include <ctype.h>
 #include <deque>
+#include "psram_alloc.h"
 #include <map>
 #include <stdarg.h>
 #include <string.h>
@@ -301,6 +304,10 @@ struct Bat {
   int8_t cf_on = -1;
   float cf_cur[2] = {NAN, NAN}, cf_set[2] = {NAN, NAN}, cf_min[2] = {NAN, NAN}, cf_max[2] = {NAN, NAN};
   uint32_t cf_t0 = 0, cf_resub = 0, cf_rx_ms = 0;
+  // Iceco: Werte aus den ASCII-Zeilen (iceco_line); Soll/Ist °C (-128 = keiner), ic_unit 1 °C / 2 °F
+  int8_t ic_on = -1, ic_eco = -1, ic_lock = -1, ic_unit = 1, ic_zones = 0;
+  int ic_set[2] = {-128, -128}, ic_cur[2] = {-128, -128};
+  uint32_t ic_ms = 0;
   int fr_want_set[2] = {-128, -128};
   bool fr_bound = false;   // Bind einmal bestaetigt (beim ersten Mal Settings-Taste an der Box)
   uint32_t alarms = 0;
@@ -327,7 +334,8 @@ struct Bat {
   // Abgefragte Akkus (Power Quarry, Bulltron) nur kurz verbinden: verbinden, abfragen, trennen. Die Dauer-
   // verbindung riss beim Power Quarry immer nach ~13 s ab ("Grund 520", Funkverbindung verloren).
   bool polled() const {   // nach der Abfrage trennen (nicht: Dauerverbindungen)
-    return model != BMS_SUPERB && model != BMS_UNKNOWN && model != BMS_CFX && model != BMS_BUETTNER && !adv_only() &&
+    return model != BMS_SUPERB && model != BMS_UNKNOWN && model != BMS_CFX && model != BMS_ICECO && model != BMS_BUETTNER &&
+           !adv_only() &&
            !is_anker(model) && !is_ecoflow(model);
   }
   bool adv_only() const {   // nur Werbepakete (Ruuvi, SwitchBot, Liontron …), nie verbinden
@@ -367,7 +375,7 @@ struct Bat {
   std::string ap_frame;         // Allpowers: letzter Datensatz
   AkSess ak;                    // Anker: Sitzung (Dauerverbindung)
   int8_t ak_outer = -1;         // Anker: -1 unbekannt (offen probieren), 0 offen, 1 verschluesselt
-  std::deque<std::string> ak_q; // Anker: empfangene Pakete
+  PsDeque<std::string> ak_q;     // Anker: empfangene Pakete
   std::string ak_frag;          // Anker: Bruchstuecke
   EfSess ef;                    // EcoFlow: Sitzung (Dauerverbindung)
   uint8_t ef_enc = 7;           // EcoFlow: Verschluesselungsart (aus den Werbedaten, gespeichert)
@@ -394,7 +402,7 @@ static std::vector<BmsFound> s_found;
 static std::vector<BmsSeen> s_seen;   // nicht zugeordnet (nur waehrend/nach der Suche)
 static uint32_t s_disc_until = 0;
 static std::atomic<uint32_t> s_ver{1};
-static std::deque<std::string> s_log;
+static LazyPsDeque<std::string> s_log;
 static ClientCB s_ccb;
 static std::string s_rpc;               // Antwort der Textkonsole (Notify), nur waehrend des Entsperrens
 
@@ -1731,6 +1739,29 @@ static bool engel_connect(Bat &b, NimBLEClient *c) {
   b.wr_resp = false;
   b.next_poll = millis() + 300;
   if (!b.has) logf("%s: verbunden (Engel)", b.name.c_str());
+  return true;
+}
+#endif
+#if BMS_ICECO_ON
+// Iceco: Dienst FFF0, Notify FFF4 (ASCII-Zeilen), Schreiben FFF1 OHNE Bestaetigung (mit wird verworfen). Keine Kopplung.
+// Dauerverbindung: ein neuer Verbindungsaufbau schaltet eine ausgeschaltete Box wieder ein.
+static bool iceco_connect(Bat &b, NimBLEClient *c) {
+  NimBLERemoteService *svc = c->getService(NimBLEUUID((uint16_t)0xFFF0));
+  NimBLERemoteCharacteristic *nt = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0xFFF4)) : nullptr;
+  NimBLERemoteCharacteristic *wr = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)0xFFF1)) : nullptr;
+  if (!nt || !wr) {
+    logf("%s: Iceco-Dienst FFF0 bzw. Merkmale FFF1/FFF4 fehlen", b.name.c_str());
+    return false;
+  }
+  std::string mac = b.mac;
+  if (!nt->subscribe(true, [mac](NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) { pq_rx(mac, d, n); }, true)) {
+    logf("%s: Notify nicht abonnierbar", b.name.c_str());
+    return false;
+  }
+  b.wr = wr;
+  b.wr_resp = false;
+  b.next_poll = millis() + 500;
+  if (!b.has) logf("%s: verbunden (Iceco)", b.name.c_str());
   return true;
 }
 #endif
@@ -3366,6 +3397,12 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
     if (model == BMS_UNKNOWN && (dev->isAdvertisingService(NimBLEUUID((uint16_t)0x1000)) || un.find("ENGEL") != std::string::npos))
       model = BMS_ENGEL;
 #endif
+#if BMS_ICECO_ON
+    // Iceco: wirbt als "SimpleBLEPeripheral" (Vorgabename von TI) mit Dienst FFF0 – beides allein waere zu allgemein,
+    // darum nur zusammen. Sonst von Hand als "Iceco" anlegen.
+    if (model == BMS_UNKNOWN && un == "SIMPLEBLEPERIPHERAL" && dev->isAdvertisingService(NimBLEUUID((uint16_t)0xFFF0)))
+      model = BMS_ICECO;
+#endif
 #if BMS_CTEK_ON
     // CTEK Battery Sense: beworbener Dienst 812CA8ED (zuverlaessig) bzw. Name "CTEK". Andere CTEK-Produkte werben andere
     // Dienste und werden hier bewusst nicht gefangen.
@@ -3494,6 +3531,7 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
       case BMS_TRUMA_C69: on = BMS_TRUMA_COOLER_ON; break;
       case BMS_CFX: on = BMS_CFX_ON; break;
       case BMS_ENGEL: on = BMS_ENGEL_ON; break;
+      case BMS_ICECO: on = BMS_ICECO_ON; break;
       case BMS_BERGER: on = BMS_BERGER_ON; break;
       case BMS_OFFGRIDTEC: on = BMS_OFFGRIDTEC_ON; break;
       case BMS_SMARTBAT: on = BMS_SMARTBAT_ON; break;
@@ -3805,6 +3843,9 @@ void bms_connect_now() {
 #endif
 #if BMS_ENGEL_ON
     case BMS_ENGEL: good = engel_connect(copy, c); break;
+#endif
+#if BMS_ICECO_ON
+    case BMS_ICECO: good = iceco_connect(copy, c); break;
 #endif
 #if BMS_BERGER_ON
     case BMS_BERGER: good = berger_connect(copy, c); break;
@@ -5255,6 +5296,88 @@ static bool engel_poll(const std::string &mac, NimBLERemoteCharacteristic *wr) {
   if (!b->has)
     logf("%s: Soll %d °C, Ist %d °C, %.1f V%s", b->name.c_str(), (int8_t)u[11], (int16_t)(u[4] << 8 | u[5]), b->volt,
          u[8] ? ", 230 V" : "");
+  return true;
+}
+#endif
+#if BMS_ICECO_ON
+// ---- Iceco (Protokollwissen aus jeremyroe/HA-Iceco-Integration, MIT; eigene Umsetzung, docs/protokolle/iceco_ble.md).
+// Die Box meldet von selbst zwei ASCII-Zeilen:
+//   ",<Soll L °C>,<Soll R °C>,<Akkuschutz 1-3>,<Spannung x10>,<0 aus | 1 an | 2 an+gesperrt>"
+//   "/S00/U/<Zonen>,<1 ECO | 0 MAX>,<1 °C | 2 °F>,<Ist L>,<Ist R>"   (Ist in der Anzeige-Einheit der Box)
+// Befehle "/S03/1/<Soll L>\n", "/S05/1/<Soll R>\n" (immer °C, "004" bzw. "-18"), "/S00/1/-01\n" = Ein/Aus UMSCHALTEN.
+static void iceco_line(Bat *b, const std::string &ln) {
+  int v[5];
+  if (ln.size() > 1 && ln[0] == ',') {
+    if (sscanf(ln.c_str() + 1, "%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) return;
+    b->ic_set[0] = v[0];
+    b->ic_set[1] = v[1];
+    b->volt = v[3] / 10.0f;
+    b->ic_on = v[4] != 0 ? 1 : 0;
+    b->ic_lock = v[4] == 2 ? 1 : 0;
+    b->ic_ms = millis() | 1;
+  } else if (ln.rfind("/S00/U/", 0) == 0) {
+    if (sscanf(ln.c_str() + 7, "%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) return;
+    b->ic_zones = (int8_t)std::max(1, std::min(2, v[0]));
+    b->ic_eco = v[1] == 1 ? 1 : 0;   // Quelle: Code 1 = ECO (die Beschreibung dort sagt umgekehrt – am Geraet pruefen)
+    b->ic_unit = (int8_t)v[2];
+    for (int z = 0; z < 2; z++)
+      b->ic_cur[z] = v[2] == 2 ? (int)lroundf((v[3 + z] - 32) / 1.8f) : v[3 + z];
+    b->temp = b->ic_cur[0];
+  }
+}
+static bool iceco_poll(const std::string &mac, NimBLERemoteCharacteristic *wr) {
+  int w_pwr, w_set[2], on, set[2];
+  bool fresh;
+  {
+    Lock l;
+    Bat *b = find_mac(mac);
+    if (!b) return false;
+    b->next_poll = millis() + 1000;
+    size_t e = b->rx.rfind('\n');
+    if (e != std::string::npos) {
+      size_t p = 0;
+      while (p <= e) {
+        size_t q = b->rx.find('\n', p);
+        std::string ln = b->rx.substr(p, q - p);
+        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+        iceco_line(b, ln);
+        p = q + 1;
+      }
+      b->rx.erase(0, e + 1);
+      s_ver++;
+    }
+    if (b->rx.size() > 200) b->rx.clear();
+    fresh = b->ic_ms && millis() - b->ic_ms < 30000;
+    w_pwr = b->want_pwr;
+    w_set[0] = b->fr_want_set[0];
+    w_set[1] = b->fr_want_set[1];
+    on = b->ic_on;
+    set[0] = b->ic_set[0];
+    set[1] = b->ic_set[1];
+    if (fresh && w_pwr >= 0 && w_pwr == on) b->want_pwr = w_pwr = -1;   // schon so
+    for (int z = 0; z < 2; z++)
+      if (w_set[z] != -128 && w_set[z] == set[z]) b->fr_want_set[z] = w_set[z] = -128;
+    if (fresh && w_pwr >= 0) b->want_pwr = -1;   // Umschalten nur EINMAL senden, danach Zustand abwarten
+    // Sollwert ebenso nur einmal senden: begrenzt die Box ihn anders, wuerde sonst jede Sekunde neu gesendet
+    if (fresh)
+      for (int z = 0; z < 2; z++) b->fr_want_set[z] = -128;
+  }
+  if (!fresh) return false;
+  char cmd[24];
+  if (w_pwr >= 0 && w_pwr != on) {
+    snprintf(cmd, sizeof(cmd), "/S00/1/-01\n");
+    pq_write(wr, (const uint8_t *)cmd, strlen(cmd), false);
+    logf("Iceco: Ein/Aus umgeschaltet");
+    delay(300);
+  }
+  for (int z = 0; z < 2; z++) {
+    if (w_set[z] == -128) continue;
+    int t = std::max(-22, std::min(10, w_set[z]));
+    if (t < 0) snprintf(cmd, sizeof(cmd), "/S%s/1/-%02d\n", z ? "05" : "03", -t);
+    else snprintf(cmd, sizeof(cmd), "/S%s/1/%03d\n", z ? "05" : "03", t);
+    pq_write(wr, (const uint8_t *)cmd, strlen(cmd), false);
+    delay(300);
+  }
   return true;
 }
 #endif
@@ -7185,6 +7308,10 @@ void bms_poll_now() {
   } else if (model == BMS_ENGEL) {
     ok = engel_poll(mac, wr);
 #endif
+#if BMS_ICECO_ON
+  } else if (model == BMS_ICECO) {
+    ok = iceco_poll(mac, wr);
+#endif
 #if BMS_CFX_ON
   } else if (model == BMS_CFX) {
     ok = cfx_poll(mac, wr);
@@ -7279,7 +7406,7 @@ void bms_poll_now() {
   }
   b->silent = 0;
   if (model == BMS_HEATER || model == BMS_FRIDGE || model == BMS_INDUS || model == BMS_TRUMA_C44 ||
-      model == BMS_TRUMA_C69 || model == BMS_CFX || model == BMS_ENGEL || model == BMS_AQUAMETER) {   // Werte hat *_poll schon eingetragen
+      model == BMS_TRUMA_C69 || model == BMS_CFX || model == BMS_ENGEL || model == BMS_ICECO || model == BMS_AQUAMETER) {   // Werte hat *_poll schon eingetragen
     if (model == BMS_AQUAMETER && !b->has)
       logf("%s: Tank %.1f von %.0f l, Reserve %.0f l, heute %.1f l", b->name.c_str(), b->aq_cur, b->aq_max, b->aq_low, b->aq_today);
     b->has = true;
@@ -7553,6 +7680,17 @@ static BmsInfo info_of(const Bat &b) {
     i.fr_cur[0] = (int16_t)(d[4] << 8 | d[5]);
     i.fr_set[0] = b.fr_want_set[0] != -128 ? b.fr_want_set[0] : (int8_t)d[11];
     i.fr_min = -20;
+    i.fr_max = 10;
+  }
+  if (b.model == BMS_ICECO && b.ic_ms) {   // Iceco: Zeilen aus iceco_line
+    i.fr_on = b.want_pwr >= 0 ? b.want_pwr : b.ic_on;
+    i.fr_eco = b.ic_eco;
+    i.fr_zones = b.ic_zones ? b.ic_zones : 2;
+    for (int z = 0; z < i.fr_zones; z++) {
+      i.fr_cur[z] = b.ic_cur[z];
+      i.fr_set[z] = b.fr_want_set[z] != -128 ? b.fr_want_set[z] : b.ic_set[z];
+    }
+    i.fr_min = -22;
     i.fr_max = 10;
   }
   if (b.model == BMS_CFX && b.cf_zones) {   // Dometic CFX
@@ -7896,7 +8034,7 @@ bool bms_fridge_cmd(const std::string &mac, int what, int value) {
   Lock l;
   Bat *b = find_mac(lower(mac));
   if (!b || (b->model != BMS_FRIDGE && b->model != BMS_TRUMA_C44 && b->model != BMS_TRUMA_C69 && b->model != BMS_CFX &&
-             b->model != BMS_ENGEL))
+             b->model != BMS_ENGEL && b->model != BMS_ICECO))
     return false;
   if (b->model == BMS_ENGEL && what != 1) return false;   // Engel: nur das Soll (kein Ein/Aus per Bluetooth)
   if (what == 0) b->want_pwr = value ? 1 : 0;

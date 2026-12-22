@@ -651,6 +651,7 @@
 {"Gerät", "device"},
 {"Browser", "Browser"},
 {"von Hand", "manually"},
+{"Simple Open Camper", "Simple Open Camper"},
 {"GX", "GX"},
 {"Zu wenig Speicher", "Not enough memory"},
 {"Gerät antwortet", "Device responds"},
@@ -1001,4 +1002,75 @@
     {"Luftfeuchte innen", "Inside humidity"},  // swiftcan.cpp
     {"Schalten ist nicht erlaubt (Einstellungen > CAN-Bus).", "Switching is not allowed (Settings > CAN bus)."},  // swiftcan.cpp
     {"Noch kein Zustand vom Bus – Befehl nicht gesendet.", "No state from the bus yet – command not sent."},  // swiftcan.cpp
+    {"Kein Wert", "No value"},  // masterbus.cpp
+    {"CAN-Bus läuft nicht", "CAN bus is not running"},  // masterbus.cpp
+    {"MasterBus braucht 250 kbit/s", "MasterBus needs 250 kbit/s"},  // masterbus.cpp
+    {"Noch kein Gerät gehört", "No device heard yet"},  // masterbus.cpp
+    {"%d Geräte gehört – zum Lesen der Werte „Geräte abfragen“ einschalten", "%d devices heard – switch on “Query devices” to read the values"},  // masterbus.cpp
+    {"%d Geräte, liest gerade ein Gerät ein …", "%d devices, reading a device …"},  // masterbus.cpp
+    {"%d Geräte, %d Werte", "%d devices, %d values"},  // masterbus.cpp
+    {"CAN-Bus steht auf „nur mithören“ – das Panel kann nicht abfragen", "CAN bus is set to “listen only” – the panel cannot query"},  // masterbus.cpp
+    {"Noch kein Gerät gehört – ohne Mastervolt-Bedienpanel am Bus „Geräte abfragen“ einschalten", "No device heard yet – without a Mastervolt control panel on the bus switch on “Query devices”"},  // masterbus.cpp
+    {"Lader", "Charger"},  // masscombi.cpp
+    {"Netz-Eingang Spannung", "Mains input voltage"},  // masscombi.cpp
+    {"Netz-Eingang Strom", "Mains input current"},  // masscombi.cpp
+    {"RX und TX müssen verschieden sein", "RX and TX must be different"},  // masscombi.cpp
+    {"Hört mit – noch keine Antwort des Geräts gesehen", "Listening – no reply from the device seen yet"},  // masscombi.cpp
+    {"Keine Antwort vom Gerät", "No reply from the device"},  // masscombi.cpp
+    {"Diese Schnittstelle oder dieser Pin nutzt schon der Mass Combi (QRS232)", "This port or pin is already used by the Mass Combi (QRS232)"},  // masscombi.cpp
+    {"Landstromgrenze", "Shore current limit"},  // masscombi.cpp
+    {"Mass Combi hat den Befehl nicht bestätigt", "Mass Combi did not confirm the command"},  // masscombi.cpp
+    {"Mass Combi meldet einen anderen Zustand zurück", "Mass Combi reports a different state"},  // masscombi.cpp
+    {"Steuern ist für den Mass Combi nicht erlaubt (Einstellungen > Sensoren)", "Control of the Mass Combi is not allowed (Settings > Sensors)"},  // masscombi.cpp
+    {"Mass Combi nicht verbunden", "Mass Combi not connected"},  // masscombi.cpp
+    {"Zustand des Mass Combi noch nicht gelesen", "State of the Mass Combi not read yet"},  // masscombi.cpp
+    {"Zustand des Mass Combi unklar – nichts gesendet", "State of the Mass Combi unclear – nothing sent"},  // masscombi.cpp
+    {"Landstromgrenze 2 bis 25 A", "Shore current limit 2 to 25 A"},  // masscombi.cpp
+    {"Schalten ist für MasterBus nicht erlaubt (Einstellungen > CAN-Bus)", "Switching is not allowed for MasterBus (Settings > CAN bus)"},  // masterbus.cpp
+    {"Dieser Wert lässt sich nicht bedienen", "This value cannot be operated"},  // masterbus.cpp
+    {"Gerät nicht erreichbar", "Device not reachable"},  // masterbus.cpp
+    {"Der vorige Befehl läuft noch", "The previous command is still running"},  // masterbus.cpp
+    {"Wert außerhalb des Bereichs", "Value out of range"},  // masterbus.cpp
+    {"Nicht gesendet – das Gerät lässt sich so nicht schalten", "Not sent – the device cannot be switched this way"},  // masterbus.cpp
+    {"Nicht gesendet – CAN-Bus prüfen", "Not sent – check the CAN bus"},  // masterbus.cpp
+    {"Gerät meldet einen anderen Wert zurück", "Device reports a different value"},  // masterbus.cpp
+    {" ausschalten? Das Panel schaltet das Gerät über den Bus.", " – switch off? The panel switches the device via the bus."},  // ui/ui_main.cpp
+    {"Nicht gesendet – zu spät, bitte nochmal", "Not sent – too late, please try again"},  // masterbus.cpp
+    {"Nicht gesendet – Gerät antwortet nicht", "Not sent – device does not answer"},  // masterbus.cpp
+    {"Nicht gesendet – Gerät ist höher angemeldet (z. B. MasterAdjust)", "Not sent – device is logged in at a higher level (e.g. MasterAdjust)"},  // masterbus.cpp
+    {"Keine Rückmeldung vom Gerät", "No response from the device"},  // masterbus.cpp
+    {"Ein Gerät wird gerade eingelesen – bitte gleich nochmal", "A device is being read in – please try again shortly"},  // masterbus.cpp
+    {"Zustand noch nicht gelesen", "State not read yet"},  // masterbus.cpp
+    {"Abmelden wartet auf den GX …", "Unregistering waits for the GX …"},  // gx_out.cpp (0.2.56)
+    {"Melde ab …", "Unregistering …"},  // gx_out.cpp (0.2.56)
+    {"Abgemeldet", "Unregistered"},  // gx_out.cpp (0.2.56)
+    {"Keine Werte ausgewählt", "No values selected"},  // gx_out.cpp (0.2.56)
+    {"Kein GX eingetragen", "No GX configured"},  // gx_out.cpp (0.2.56)
+    {"Warte auf den GX …", "Waiting for the GX …"},  // gx_out.cpp (0.2.56)
+    {"Warteschlange voll – sende später", "Queue full – sending later"},  // gx_out.cpp (0.2.56)
+    {"Verbunden, sendet", "Connected, sending"},  // gx_out.cpp (0.2.56)
+    {"Zu viele Werte (höchstens 32).", "Too many values (at most 32)."},  // gx_out.cpp (0.2.56)
+    {"Ungültige Art.", "Invalid type."},  // gx_out.cpp (0.2.56)
+    {"Dieser Wert stammt vom GX oder von Victron – er wird nie an den GX gesendet.", "This value comes from the GX or from Victron – it is never sent to the GX."},  // gx_out.cpp (0.2.56)
+    {"Diese Art passt nicht zum gewählten Wert.", "This type does not match the selected value."},  // gx_out.cpp (0.2.56)
+    {"Speichern fehlgeschlagen (Einstellungsspeicher voll?) – gilt nur bis zum Neustart.", "Saving failed (settings memory full?) – applies only until the next restart."},  // gx_out.cpp (0.2.56)
+    {"Modul nicht gestartet.", "Module not started."},  // gx_out.cpp (0.2.56)
+    {"Ja", "Yes"},  // gx_out.cpp (0.2.56)
+    {"Nein", "No"},  // gx_out.cpp (0.2.56)
+    {"Alarmanlage – nur am Panel", "Alarm system – panel only"},  // gx_out.cpp (0.2.56)
+    {"Wegfahr-Alarm – nur am Panel", "Drive-away alarm – panel only"},  // gx_out.cpp (0.2.56)
+    {"Lader/Wechselrichter – nur am Panel", "Charger/inverter – panel only"},  // gx_out.cpp (0.2.56)
+    {"Bewegt die Antenne – nur am Panel", "Moves the antenna – panel only"},  // gx_out.cpp (0.2.56)
+    {"Schloss – nur am Panel", "Lock – panel only"},  // gx_out.cpp (0.2.56)
+    {"Am Panel nur mit Code", "Needs a code on the panel"},  // gx_out.cpp (0.2.56)
+    {"Am Panel nur mit Rückfrage", "Needs a confirmation on the panel"},  // gx_out.cpp (0.2.56)
+    {"Dieser Punkt lässt sich am GX nicht als Schalter zeigen.", "This point cannot be shown as a switch on the GX."},  // gx_out.cpp (0.2.56)
+    {"Dieser Punkt ist kein Melder.", "This point is not a sensor."},  // gx_out.cpp (0.2.56)
+    {"Dieses Gerät ist keine Heizung.", "This device is not a heater."},  // gx_out.cpp (0.2.56)
+    {"Ungültiger Punkt für „Akku schwach“.", "Invalid point for “Battery low”."},  // gx_out.cpp (0.2.56)
+    {"Zu viele Einträge: Am GX gibt es höchstens 32 Plätze (eine Heizung belegt bis zu 6).", "Too many entries: the GX has at most 32 slots (a heater takes up to 6)."},  // gx_out.cpp (0.2.56)
+    {"Zu viele Einträge – einige fehlen am GX", "Too many entries – some are missing on the GX"},  // gx_out.cpp (0.2.56)
+    {"GPS des Panels", "Panel GPS"},  // gx_out.cpp GPS (0.2.56)
+    {"GPS ist aus", "GPS is off"},  // gx_out.cpp GPS (0.2.56)
+    {"Höchstens eine GPS-Position je Panel.", "At most one GPS position per panel."},  // gx_out.cpp GPS (0.2.56)
 // clang-format on

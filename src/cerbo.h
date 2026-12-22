@@ -15,6 +15,20 @@
 #define WITH_CERBO 1
 #endif
 
+// Panel-Werte an den GX senden (gx_out.cpp, Beta): nur Panels mit Cerbo-Unterstuetzung, nicht Satelliten und nicht die
+// Victron-Edition. Zur Laufzeit ab Werk aus.
+#ifndef WITH_GXOUT
+#if WITH_CERBO && !PANEL_SATELLITE && !SOC_VICTRON_EDITION
+#define WITH_GXOUT 1
+#else
+#define WITH_GXOUT 0
+#endif
+#endif
+
+// ProductName der Dienste unseres GX-Treibers "soc-gx" (muss zu PRODUCT_NAME in soc_gx.py passen). Solche Tanks und
+// Temperaturen liest das Panel nie vom GX zurueck – sonst kaemen die eigenen Werte als GX-Geraete wieder herein.
+#define GX_OWN_PRODUCT "Simple Open Camper"
+
 #define CERBO_KEY_PREFIX "cerbo:"
 
 inline bool cerbo_enabled() { return WITH_CERBO; }
@@ -97,3 +111,26 @@ struct CerboVal {
 void cerbo_watch(const std::vector<std::string> &paths);
 bool cerbo_path_get(const std::string &path, CerboVal &out);   // false = nicht beobachtet
 bool cerbo_path_set(const std::string &path, float value);    // schreibt eine Zahl (W/…), zeigt sie gleich an
+
+#if WITH_GXOUT
+// Senden fuer gx_out.cpp (Panel-Werte an den Treiber soc-gx am GX, Topics soc/<host>/…). Der MQTT-Client gehoert dem
+// Cerbo-Task: er sendet die abgelegten Nachrichten in seinem naechsten Takt (1 s), nur solange er verbunden ist.
+// Katalog (retained, leer = Panel abmelden) und Lebenszeichen: jeweils nur die neueste; Werte: bis zu 6 in Reihenfolge.
+// Inhalt wird kopiert (PSRAM). false = GX nicht eingerichtet, kein Speicher oder Warteschlange voll.
+enum CerboOut : uint8_t { CERBO_OUT_CAT = 0, CERBO_OUT_HB = 1, CERBO_OUT_ST = 2 };
+bool cerbo_out_put(CerboOut what, const char *topic, const char *data, size_t len);
+bool cerbo_out_idle();          // alles an den MQTT-Client uebergeben (nichts wartet mehr)
+bool cerbo_out_take_fresh();    // einmal true nach jedem (Wieder-)Verbinden: Katalog und alle Werte neu senden
+// Befehle vom Treiber (soc/<host>/set): topic abonnieren, solange gx_out zuhoert ("" = abbestellen, Warteschlange
+// freigeben). Der MQTT-Task legt nur ab (retained, gestueckelte und zu lange Nachrichten verwirft er); gx_out holt
+// sie in loop() mit cerbo_out_cmd_take ab (aelteste zuerst, age_ms = Alter seit dem Empfang).
+void cerbo_out_listen(const char *topic);
+bool cerbo_out_cmd_take(char *buf, size_t cap, size_t &len, uint32_t &age_ms);
+struct CerboCmdInfo {
+  std::string want;          // gewuenschtes Topic ("" = hoert nicht zu)
+  bool subscribed = false;   // beim GX abonniert
+  uint8_t queued = 0;        // wartende Befehle
+  uint32_t dropped = 0;      // verworfen (retained, zu lang, Warteschlange voll)
+};
+void cerbo_out_cmd_info(CerboCmdInfo &o);
+#endif

@@ -11,6 +11,7 @@
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <deque>
+#include "psram_alloc.h"
 #include <map>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -55,7 +56,7 @@ struct Lock {
 };
 
 std::map<std::string, St> s_st;
-std::deque<Job> s_jobs;
+LazyPsDeque<Job> s_jobs;
 std::map<uint16_t, uint32_t> s_rx;   // Antworten der laufenden Verbindung: Register -> Wert
 uint32_t s_next_try = 0;
 std::string s_pin_now;               // PIN der laufenden Verbindung

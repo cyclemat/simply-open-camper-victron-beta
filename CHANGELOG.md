@@ -2,6 +2,26 @@
 
 Neueste Version oben. *Beta* = eingebaut, aber noch nicht an echter Hardware getestet – Rückmeldungen willkommen.
 
+## 0.2.57 – 2026-12-22
+
+CYD 2,8" mit Firmware 0.2.57 (Stand Simple Open Camper 0.2.57). Das Waveshare 7" bleibt auf 0.2.11.
+Der Touch läuft mit dieser Fassung am Test-CYD (CYD2USB, ST7789); der Fall „Debug-Log an“ ist dort noch nicht nachgestellt.
+
+**Behoben**
+- 👆 **Touch reagierte nach dem Einschalten des Debug-Logs nicht mehr** (Issue #12) *(Beta – Touch am Test-CYD geprüft, der Fall „Debug-Log an“ noch nicht)*:
+  Touch und Speicherkarten-Slot teilten sich im Chip denselben SPI-Baustein. Jede Suche nach einer Speicherkarte
+  (ohne Karte alle 30 s) hängte dem Touch den Dateneingang ab – das Bild lief weiter, Antippen ging erst nach einem
+  Neustart mit ausgeschaltetem Log wieder. Der Touch läuft jetzt über Software-SPI an denselben Pins; an der
+  Verdrahtung ändert sich nichts.
+- 📡 **Bluetooth-Filter ließ keine Pakete durch** *(Beta, am Gerät noch nicht bestätigt)*: Seit 0.2.8 standen die
+  Adressen der eingerichteten Geräte gespiegelt im Filter – mit Filter kam nichts an, der Wächter schaltete ihn nach
+  einigen Minuten ab. Jetzt stimmen die Adressen; verbundene Geräte zählen nicht mehr als „verstummt“.
+- 🔌 **Cerbo GX**: Jedes Display meldet sich mit einer eigenen MQTT-Kennung an (vorher auf allen Geräten gleich – zwei
+  Displays am selben GX konnten sich gegenseitig hinauswerfen).
+
+**Neu**
+- 🧊 **Iceco-Kühlboxen per Bluetooth** *(Beta, an keiner Box getestet)*: Ist- und Solltemperatur, Spannung, Ein/Aus.
+
 ## 0.2.53 – 2026-12-20
 
 CYD 2,8" mit Firmware 0.2.53 (Stand Simple Open Camper 0.2.53). Das Waveshare 7" bleibt auf 0.2.11.
