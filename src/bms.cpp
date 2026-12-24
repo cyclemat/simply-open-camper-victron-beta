@@ -65,6 +65,7 @@ const char *bms_model_text(BmsModel m) {
     case BMS_ENGEL: return "Engel";
     case BMS_ICECO: return "Iceco";
     case BMS_BERGER: return "Berger (ASCII)";
+    case BMS_BTBAT: return "PowerBoozt / Wattstunde Nova";
     case BMS_OFFGRIDTEC: return "Offgridtec / Topband";
     case BMS_SMARTBAT: return "SmartBat";
     case BMS_WATTCYCLE: return "WattCycle";
@@ -145,6 +146,7 @@ BmsDev bms_dev_of(BmsModel m) {
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "bms_btbat.h"
 #include "victron.h"   // victron_state_text (Ladephase der Renogy-Geraete)
 #include "can.h"       // CAN-Akku (Pylontech-Protokoll)
 #include "rs485.h"     // Akku am RS485-Kabel
@@ -1099,7 +1101,7 @@ static bool wc_frame(const std::string &rx, std::string &out) {
 // Anfrage senden, auf passende Antwort warten (Puffer gehoert dem Akku, gefuellt per Notify).
 // kind: 0 Power Quarry binaer (cmd = Befehl), 1 Power Quarry ASCII, 2 Modbus (cmd = erwartete Datenlaenge),
 //       3 JBD (cmd), 4 JK (Zelldaten-Rahmen), 5 LiTime (Antwort ab cmd*2 Byte, dann kurz ruhig), 7 ANT,
-//       8 Berger ASCII (":0154…~"), 9 SmartBat, 10 WattCycle (Register in s_wc_reg)
+//       8 Berger ASCII (":0154…~"), 9 SmartBat, 10 WattCycle (Register in s_wc_reg), 11 BT-Battery (bms_btbat.h)
 static bool pq_ask(const std::string &mac, NimBLERemoteCharacteristic *wr, const uint8_t *req, size_t n, int kind,
                    uint8_t cmd, std::string &out, uint32_t timeout_ms) {
   {
@@ -1132,6 +1134,9 @@ static bool pq_ask(const std::string &mac, NimBLERemoteCharacteristic *wr, const
       case 4: got = jk_frame(b->rx, out); break;
       case 7: got = ant_frame(b->rx, out); break;
       case 8: got = berger_frame(b->rx, out); break;
+#if BMS_BTBAT_ON
+      case 11: got = btbat_frame(b->rx, out); break;
+#endif
 #if BMS_SMARTBAT_ON
       case 9: got = sb_frame(b->rx, cmd, out); break;
 #endif
@@ -1345,6 +1350,22 @@ static bool jbd_connect(Bat &b, NimBLEClient *c) {
   logf("%s: JBD-Dienst FF00/FFF0/FFE0 fehlt", b.name.c_str());
   return false;
 }
+
+#if BMS_BTBAT_ON
+// "BT-Battery" (PowerBoozt, Wattstunde Nova): Dienst FFF0, Antworten FFF1. Anfragen an FFF1 bei MAC 10:23:81/60:6E:41
+// (Nova; auch ein PowerBoozt 200 Ah mit 10:23:81 antwortet so), sonst an FFF2. Bleibt die Antwort aus, probiert die
+// Abfrage die andere.
+static bool btbat_fff1(const std::string &mac) {
+  return !strncasecmp(mac.c_str(), "10:23:81", 8) || !strncasecmp(mac.c_str(), "60:6E:41", 8);
+}
+static bool btbat_connect(Bat &b, NimBLEClient *c) {
+  uint16_t first = btbat_fff1(b.mac) ? 0xFFF1 : 0xFFF2;
+  if (generic_connect(b, c, 0xFFF0, 0xFFF1, first, "BT-Battery")) return true;
+  if (generic_connect(b, c, 0xFFF0, 0xFFF1, first == 0xFFF1 ? 0xFFF2 : 0xFFF1, "BT-Battery")) return true;
+  logf("%s: Dienst FFF0 mit FFF1 fehlt", b.name.c_str());
+  return false;
+}
+#endif
 
 #if BMS_BERGER_ON
 // Berger-Akku (App "Berger"): Dienst FFF0 mit FFF6 (Schreiben und Notify), sonst 6E40FFF0 (Schreiben 6E40FFF2,
@@ -3329,9 +3350,9 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
     if (model == BMS_UNKNOWN)
       model = wc_detect(un, dev->haveManufacturerData() ? dev->getManufacturerData() : std::string(), ff00);
 #endif
-    if (model == BMS_UNKNOWN && (un.rfind("DL-", 0) == 0 || mid == 0x102 || mid == 0x104 || mid == 0x107 ||
+    if (model == BMS_UNKNOWN && (un.rfind("DL-", 0) == 0 || un.rfind("DALY", 0) == 0 || mid == 0x102 || mid == 0x104 || mid == 0x107 ||
                                  mid == 0x302 || mid == 0x303 || mid == 0x402))
-      model = BMS_BULLTRON;   // Daly
+      model = BMS_BULLTRON;   // Daly (Name "DL-…" oder "DALY…", Issue #11)
     if (model == BMS_UNKNOWN && mid == 0x585A) model = BMS_LITIME;   // LiTime/Redodo
     if (model == BMS_UNKNOWN) model = renogy_detect(un, mid);
     if (model == BMS_UNKNOWN && bluetti_name(un)) model = BMS_BLUETTI;   // vor JBD (gleicher Dienst 0xFF00)
@@ -3416,6 +3437,11 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
     if (model == BMS_UNKNOWN && un == "BLE-VoltageCheck" &&
         dev->isAdvertisingService(NimBLEUUID((uint16_t)0x1814)))
       model = BMS_INTACT;
+#endif
+#if BMS_BTBAT_ON
+    // PowerBoozt / Wattstunde Nova: Name "BT-Battery" (oft mit Leerzeichen aufgefuellt) zusammen mit Dienst FFF0
+    if (model == BMS_UNKNOWN && un.rfind("BT-BATTERY", 0) == 0 && dev->isAdvertisingService(NimBLEUUID((uint16_t)0xFFF0)))
+      model = BMS_BTBAT;
 #endif
     if (model == BMS_UNKNOWN && un.rfind("JK", 0) == 0) model = BMS_JK;   // "JK-B2A24S…", "JK_…"
     // ANT: "ANT-BLE24…", "ANT-BLE3…" (Zeichen 4 beliebig)
@@ -3533,6 +3559,7 @@ bool bms_on_adv(const NimBLEAdvertisedDevice *dev) {
       case BMS_ENGEL: on = BMS_ENGEL_ON; break;
       case BMS_ICECO: on = BMS_ICECO_ON; break;
       case BMS_BERGER: on = BMS_BERGER_ON; break;
+      case BMS_BTBAT: on = BMS_BTBAT_ON; break;
       case BMS_OFFGRIDTEC: on = BMS_OFFGRIDTEC_ON; break;
       case BMS_SMARTBAT: on = BMS_SMARTBAT_ON; break;
       case BMS_WATTCYCLE: on = BMS_WATTCYCLE_ON; break;
@@ -3849,6 +3876,9 @@ void bms_connect_now() {
 #endif
 #if BMS_BERGER_ON
     case BMS_BERGER: good = berger_connect(copy, c); break;
+#endif
+#if BMS_BTBAT_ON
+    case BMS_BTBAT: good = btbat_connect(copy, c); break;
 #endif
 #if BMS_OFFGRIDTEC_ON
     case BMS_OFFGRIDTEC: good = generic_connect(copy, c, 0xFFE0, 0xFFE4, 0xFFE4, "Offgridtec FFE0/FFE4"); break;
@@ -6756,6 +6786,47 @@ void bms_poll_now() {
         for (int k = 0; k < nc && 3 + 2 * k < (int)d.size(); k++)
           if (be16(2 + 2 * k)) cmv.push_back(be16(2 + 2 * k));
       }
+    }
+#endif
+#if BMS_BTBAT_ON
+  } else if (model == BMS_BTBAT) {
+    // Nur diese eine Leseanfrage; der erste Versuch geht an die Characteristic aus btbat_connect, der zweite an die andere
+    for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+      if (attempt) {
+        NimBLERemoteService *svc = cl && cl->isConnected() ? cl->getService(NimBLEUUID((uint16_t)0xFFF0)) : nullptr;
+        bool was1 = wr->getUUID() == NimBLEUUID((uint16_t)0xFFF1);
+        NimBLERemoteCharacteristic *o = svc ? svc->getCharacteristic(NimBLEUUID((uint16_t)(was1 ? 0xFFF2 : 0xFFF1))) : nullptr;
+        if (o && (o->canWrite() || o->canWriteNoResponse())) {
+          wr = o;
+          Lock l;
+          Bat *b = find_mac(mac);
+          if (!b) return;
+          b->wr = o;
+          b->wr_resp = !o->canWriteNoResponse() && o->canWrite();
+        }
+      }
+      if (!pq_ask(mac, wr, (const uint8_t *)BTBAT_REQ, sizeof(BTBAT_REQ) - 1, 11, 0, d, 3000)) continue;
+      BtBatValues r;
+      ok = btbat_parse(d, r);
+      if (!ok || dbglog_on()) {
+        std::string h;
+        char x[3];
+        for (size_t k = 0; k < d.size() && k < 90; k++) {
+          snprintf(x, sizeof(x), "%02X", (uint8_t)d[k]);
+          h += x;
+        }
+        log_w("BMS %s: BT-Battery %s: %s", mac.c_str(), ok ? "Antwort" : "unplausibel", h.c_str());
+      }
+      if (!ok) continue;
+      cmv = r.cells;
+      v = r.volt;
+      a = r.amp;
+      soc = r.soc;
+      cyc = r.cycles;
+      cap = r.cap_ah;
+      if (r.has_temp) temp = r.temp;
+      state = r.state == 0xF001 ? 1 : r.state == 0xF002 ? 2 : 0;
+      alarms = r.alarms;
     }
 #endif
 #if BMS_BERGER_ON

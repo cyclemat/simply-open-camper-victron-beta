@@ -230,7 +230,8 @@ function render(){
   const BD=B.devices.filter(x=>bc(x.dev)==0);
   $('#bmList').innerHTML=BD.length?BD.map(bmRow).join(''):'<p class="hint">Noch kein Akku eingerichtet.</p>';
   $('#bBmScan').disabled=B.scanning||B.devices.length>=B.max;$('#bBmScan').textContent=B.scanning?'Suche läuft …':'Akkus suchen';
-  $('#bmFound').innerHTML=bmFound(0,'<p class="hint">Noch nichts gefunden … Akku eingeschaltet und in der Nähe?</p>');
+  const SEEN=B.seen||[],SM=[[5,'JBD / Xiaoxiang'],[6,'JK-BMS'],[4,'Daly / Bulltron'],[7,'LiTime / Redodo'],[8,'Renogy-Akku'],[17,'Renogy-Akku Pro'],[12,'Renogy BT-1/BT-2'],[16,'Renogy Smart Shunt 300'],[9,'Eco-Worthy'],[10,'ANT'],[11,'Vatrer'],[2,'Power Quarry / Shentec (binär)'],[3,'Power Quarry / Shentec (ASCII)'],[1,'Super B']];
+  $('#bmFound').innerHTML=bmFound(0,'<p class="hint">Noch nichts gefunden … Akku eingeschaltet und in der Nähe?</p>')+(SEEN.length?`<details style="margin-top:12px" ${BF.length?'':'open'}><summary class="hint">Andere Bluetooth-Geräte in der Nähe (${SEEN.length}) – Akku nicht erkannt? Hier von Hand zuordnen</summary><p class="hint">Welches BMS steckt drin? Steht oft in der App des Herstellers (z. B. „Xiaoxiang“ = JBD, „JK BMS“ = JK, „Smart BMS“ = Daly).</p>`+SEEN.map((x,i)=>`<div class="dev"><div class="t">${esc(x.name||'(ohne Name)')} <span class="mono">${x.mac}</span><div class="v">Signal ${sig(x.rssi)}${x.mid?' · Hersteller 0x'+x.mid.toString(16).toUpperCase().padStart(4,'0'):''}${x.svc?' · Dienste '+esc(x.svc):''}</div><select data-bmst="${i}" style="margin-top:6px;max-width:100%">${SM.map(([m,l])=>`<option value="${m}">${l}</option>`).join('')}</select></div><button data-bmss="${i}">Hinzufügen</button></div>`).join('')+'</details>':'');
   $('#snCard').style.display='';$('#htCard').style.display='';
   for(const [c,l,b,fd,t1,t2,t3] of [[2,'#snList','#bSnScan','#snFound','<p class="hint">Noch kein Sensor eingerichtet.</p>','Sensoren suchen','<p class="hint">Noch nichts gefunden … Sensor in der Nähe?</p>'],[3,'#htList','#bHtScan','#htFound','<p class="hint">Noch keine Heizung oder Kühlbox eingerichtet.</p>','Heizung/Kühlbox suchen','<p class="hint">Noch nichts gefunden … Gerät eingeschaltet und in der Nähe?</p>']]){
    const D=B.devices.filter(x=>bc(x.dev)==c);$(l).innerHTML=D.length?D.map(bmRow).join(''):t1;
@@ -246,11 +247,11 @@ function render(){
  const H=S.shelly;$('#shCard').style.display=H?'':'none';
  if(H){$('#shOn').checked=H.on;
   const shc=c=>{const i=+c.split(':')[1]+1;return /^(light|rgb)/.test(c)?'Licht '+i:'Relais '+i};
-  const shs=s=>{const i=+s.c.split(':')[1];return s.k=='V'?num(s.v,2,'V'):s.k=='T'?num(s.v,1,'°C'):s.k=='H'?num(s.v,0,'% rF'):s.k=='P'?num(s.v,0,'%'):s.k=='C'?'Impulse '+Math.round(s.v):'Eingang '+(i+1)+(s.v?' an':' aus')};
+  const shs=s=>{const i=+s.c.split(':')[1];return s.k=='V'?num(s.v,2,'V'):s.k=='T'?num(s.v,1,'°C'):s.k=='H'?num(s.v,0,'% rF'):s.k=='P'?num(s.v,0,'%'):s.k=='C'?'Impulse '+Math.round(s.v):s.k=='W'?num(s.v,Math.abs(s.v)<10?1:0,'W'):s.k=='A'?num(s.v,2,'A'):s.k=='E'?num(s.v,2,'kWh'):'Eingang '+(i+1)+(s.v?' an':' aus')};
   $('#shList').innerHTML=H.devices.length?H.devices.map(x=>`<div class="dev"><div class="t"><input value="${esc(x.name)}" data-shn="${x.mac}" maxlength="32">
   <div class="v">${esc(x.model||'Shelly')} · ${x.online?'verbunden '+age(x.age):esc(x.status||'noch keine Verbindung')}${x.sens.length?' · '+x.sens.map(shs).join(' · '):''} · <span class="mono">${x.mac}</span></div>
   <div class="row" style="margin-top:6px">${x.ch.map(c=>`<button data-shs="shb:${x.mac}#${c.c}" style="flex:none${c.on?';background:var(--warn);border-color:var(--warn);color:#1E1206':''}">${shc(c.c)}: ${c.on==null?'–':c.on?'An':'Aus'}${c.w!=null?' · '+num(c.w,c.w<10?1:0,'W'):''}</button>`).join('')}</div></div>
-  <button data-shp="${x.mac}">${x.pw?'Passwort ändern':'Passwort'}</button><button class="d" data-shr="${x.mac}">Entfernen</button></div>`).join(''):'<p class="hint">Noch kein Shelly eingerichtet.</p>';
+  <button data-shp="${x.mac}">${x.pw?'Passwort ändern':'Passwort'}</button><button data-shk="${x.mac}" title="Erst in der Shelly-App die Bluetooth-Kopplung starten, dann hier drücken">${x.bonded?'Neu koppeln':'Koppeln'}</button><button class="d" data-shr="${x.mac}">Entfernen</button></div>`).join(''):'<p class="hint">Noch kein Shelly eingerichtet.</p>';
   $('#bShScan').disabled=H.scanning||H.devices.length>=H.max;$('#bShScan').textContent=H.scanning?'Suche läuft …':'Shellys suchen';
   $('#shFound').innerHTML=H.scanning||H.found.length?'<h2 style="margin-top:12px">Gefunden</h2>'+(H.found.length?H.found.map((f,i)=>`<div class="dev"><div class="t">${esc(f.name||'Shelly')} <span class="mono">${f.mac}</span><div class="v">Signal ${sig(f.rssi)}${f.configured?', eingerichtet':''}</div></div><button data-sha="${i}" ${f.configured?'disabled':''}>Hinzufügen</button></div>`).join(''):'<p class="hint">Noch nichts gefunden …</p>'):''}
 }
@@ -343,6 +344,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(d.vir&&confirm('Gerät entfernen?'))act('/api/victron',{remove:d.vir});
  if(d.shr&&confirm('Shelly entfernen?'))act('/api/shelly',{remove:d.shr});
  if(d.shs)act('/api/shelly',{switch:{key:d.shs}},'Wird geschaltet …');
+ if(d.shk)act('/api/shelly',{pair:d.shk},'Koppeln angefordert – der Shelly muss im Kopplungsmodus sein (Shelly-App).');
  if(d.shp){const p=prompt('Passwort des Shelly (wie in der Shelly-App, leer = keins)');if(p!==null)act('/api/shelly',{pw:{mac:d.shp,pw:p}},'Passwort gespeichert.')}
  if(d.sha){const f=S.shelly.found[+d.sha];const n=prompt('Name, z. B. „Wasserpumpe“',f.name||'Shelly');if(n!=null){const p=prompt('Passwort des Shelly (leer lassen, wenn keins gesetzt ist)','');act('/api/shelly',{add:{mac:f.mac,type:f.type,name:n,pw:p||''}},'Eingerichtet – erste Verbindung folgt gleich.')}}
  if(d.trm)act('/api/truma',{measure:d.trm},'Messung gestartet.');
@@ -356,6 +358,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(d.bmh)act('/api/bms',{heat:{mac:d.bmh,what:+d.w,value:+d.v}},'Gesendet.');
  if(d.bmf)act('/api/bms',{fridge:{mac:d.bmf,what:+d.w,value:+d.v}},'Gesendet.');
  if(d.bma)bmAddDlg(S.bms.found[+d.bma]);
+ if(d.bmss){const x=S.bms.seen[+d.bmss],t=document.querySelector(`[data-bmst="${d.bmss}"]`);bmAddDlg({mac:x.mac,name:x.name,addr_type:x.addr_type,model:+t.value,cap:0,cells:0})}
  if(d.tra){const f=S.truma.found[+d.tra];const n=prompt('Name, z. B. „Flasche links“','Gasflasche '+(S.truma.sensors.length+1));if(n!=null)act('/api/truma',{add:{mac:f.mac,addr_type:f.addr_type,name:n}},'Eingerichtet.')}
  if(d.vip){const p=prompt('PIN aus VictronConnect zum Schalten (ab Werk 000000)',d.pin||'000000');if(p!==null)act('/api/victron',{pin:{mac:d.vip,pin:p.trim()}},'PIN gespeichert.')}
  if(d.vik){const k=prompt('Schlüssel (32 Zeichen)');if(k)act('/api/victron',{key:{mac:d.vik,key:k.replace(/[\s:-]/g,'')}},'Schlüssel gespeichert.')}

@@ -85,6 +85,8 @@ uint32_t mopeka_discovery_left_s();                // Restzeit der Suche in Seku
 // Anzeige-Text "Hersteller + Modell": nur echte Mopeka-Modelle bekommen "Mopeka " davor (nicht Rotarex, Senso4s …)
 std::string mopeka_source_text(const std::string &model_text);
 bool mopeka_discovery_running();
+// Senso4s eingerichtet: alle 5 min fuer 15 s aktiv suchen (Werte kommen nicht immer passiv an, VB #2)
+bool mopeka_senso_poll_due();
 std::vector<MopekaFound> mopeka_found();
 
 // "" = ok. model: Typ beim Eintragen von Hand (0 Mopeka automatisch, 0x200 Senso4s, 0x300 Gasolina, 0x400 SkyRC PTS01,

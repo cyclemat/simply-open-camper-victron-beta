@@ -137,6 +137,11 @@
 #ifndef BMS_BERGER_ON
 #define BMS_BERGER_ON 1        // Berger-Akku mit ASCII-Protokoll (App "Berger"), seit 0.2.31, BETA
 #endif
+// Akkus mit dem Namen "BT-Battery" (PowerBoozt, Wattstunde Nova): ASCII-Hex-Rahmen wie Berger, bei Nova XOR-verknuepft.
+// PowerBoozt an einem 200-Ah-Akku bestaetigt, Nova BETA. Auswertung in bms_btbat.h
+#ifndef BMS_BTBAT_ON
+#define BMS_BTBAT_ON 1
+#endif
 #ifndef BMS_ENGEL_ON
 #define BMS_ENGEL_ON 1
 #endif
@@ -339,7 +344,8 @@ enum BmsModel : uint8_t {
   BMS_ECTIVE = 52,     // ECTIVE / Olys / Antarion Solar (Dienst 18F0, "OK" an 2AF1, 39-Ziffern-ASCII-Rahmen), nur lesen, BETA
   BMS_TBS = 53,        // Enerdrive ePRO / TBS (QuickLink-Dienst 65333333-…, Weg B); Weg A = Renogy Laderegler. BETA
   BMS_INTACT = 54,     // intAct Battery-Guard GL10 ("BLE-VoltageCheck", Service 1814/2A53, nur Spannung), nur lesen, BETA
-  BMS_ICECO = 55       // Iceco Zwei-Zonen-Kuehlbox (Dienst FFF0, ASCII, Dauerverbindung), BETA
+  BMS_ICECO = 55,      // Iceco Zwei-Zonen-Kuehlbox (Dienst FFF0, ASCII, Dauerverbindung), BETA
+  BMS_BTBAT = 56       // "BT-Battery": PowerBoozt, Wattstunde Nova (Dienst FFF0, ASCII ":0154…~"), nur lesen; Nova BETA
 };
 
 // Geraeteart (bestimmt die Kachel: Akku/Shunt = Batteriewaechter, sonst Solar, Ladebooster, Wechselrichter)

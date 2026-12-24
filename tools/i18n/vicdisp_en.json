@@ -267,7 +267,8 @@
 ["Shelly Plus/Pro/Gen3/Gen4 (z. B. Plus 1, Plus 2PM, Plus Uni) ohne WLAN direkt per Bluetooth schalten. Bluetooth muss am Shelly an sein (Shelly-App → Einstellungen → Bluetooth). Das Display verbindet sich alle 30 s kurz und liest den Stand, Schaltbefehle gehen sofort raus. Kachel kurz gedrückt halten = umschalten. Beim Plus Uni kommen Spannung, Temperatur- und Feuchtefühler und die Eingänge dazu.", "Switch Shelly Plus/Pro/Gen3/Gen4 (e.g. Plus 1, Plus 2PM, Plus Uni) directly via Bluetooth, no WiFi needed. Bluetooth must be on at the Shelly (Shelly app → Settings → Bluetooth). The display connects briefly every 30 s to read the state; switch commands are sent at once. Press and hold a tile briefly = toggle. The Plus Uni also shows voltage, temperature/humidity sensors and its inputs."],
 ["Shelly per Bluetooth einschalten", "Turn on Shelly via Bluetooth"],
 ["'Licht '+i:'Relais '+i", "'Light '+i:'Relay '+i"],
-["'Impulse '+Math.round(s.v):'Eingang '+(i+1)+(s.v?' an':' aus')", "'Pulses '+Math.round(s.v):'Input '+(i+1)+(s.v?' on':' off')"],
+["'Impulse '+Math.round(s.v)", "'Pulses '+Math.round(s.v)"],
+["'Eingang '+(i+1)+(s.v?' an':' aus')", "'Input '+(i+1)+(s.v?' on':' off')"],
 ["'% rF'", "'% RH'"],
 ["x.online?'verbunden '+age(x.age):esc(x.status||'noch keine Verbindung')", "x.online?'connected '+age(x.age):esc(x.status||'not connected yet')"],
 ["'Passwort ändern':'Passwort'", "'Change password':'Password'"],
@@ -314,5 +315,17 @@
 ["Einmal auf einem ebenen Platz setzen (mit einer echten Wasserwaage prüfen) – danach muss der Sensor nicht genau gerade eingebaut sein.", "Set it once on a level spot (check with a real spirit level) – after that the sensor does not need to be mounted exactly level."],
 [">Nullpunkt setzen</button>", ">Set zero point</button>"],
 ["'Steht das Fahrzeug jetzt wirklich gerade? Der bisherige Nullpunkt wird ersetzt.'", "'Is the vehicle really level now? The previous zero point will be replaced.'"],
-["toast('Nullpunkt gesetzt.')", "toast('Zero point set.')"]
+["toast('Nullpunkt gesetzt.')", "toast('Zero point set.')"],
+["Andere Bluetooth-Geräte in der Nähe (", "Other Bluetooth devices nearby ("],
+[") – Akku nicht erkannt? Hier von Hand zuordnen", ") – battery not detected? Assign it by hand here"],
+["Welches BMS steckt drin? Steht oft in der App des Herstellers (z. B. „Xiaoxiang“ = JBD, „JK BMS“ = JK, „Smart BMS“ = Daly).", "Which BMS is inside? Often shown in the maker's app (e.g. “Xiaoxiang” = JBD, “JK BMS” = JK, “Smart BMS” = Daly)."],
+["'(ohne Name)'", "'(no name)'"],
+["' · Hersteller 0x'", "' · maker 0x'"],
+["' · Dienste '", "' · services '"],
+["'Renogy-Akku Pro'", "'Renogy battery Pro'"],
+["'Renogy-Akku'", "'Renogy battery'"],
+["(binär)'", "(binary)'"],
+["title=\"Erst in der Shelly-App die Bluetooth-Kopplung starten, dann hier drücken\"", "title=\"First start Bluetooth pairing in the Shelly app, then press here\""],
+["'Neu koppeln':'Koppeln'", "'Pair again':'Pair'"],
+["'Koppeln angefordert – der Shelly muss im Kopplungsmodus sein (Shelly-App).'", "'Pairing requested – the Shelly must be in pairing mode (Shelly app).'"]
 ]

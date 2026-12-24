@@ -68,7 +68,7 @@ struct TrumaHeatInfo {
   uint8_t steps = 0;             // >0: Sollwert ist eine Stufe 1..steps statt °C (Drehknopf, z. B. Truma Trumatic C)
   float room_actual = NAN;       // °C
   uint8_t heat_mode = 0;         // Index in mode_names
-  const char *mode_names[4] = {nullptr, nullptr, nullptr, nullptr};
+  const char *mode_names[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   uint8_t mode_count = 0;
   bool running = false;          // Brenner/Heizstab arbeitet gerade
   // Boiler
@@ -111,6 +111,8 @@ struct TrumaHeatInfo {
 };
 
 static inline bool truma_heat_is_key(const std::string &k) { return k.rfind(TRUMA_HEAT_PREFIX, 0) == 0; }
+// Entkoken nur, wo das Panel vorher auf reinen Dieselbetrieb umstellen kann (CP Plus, Combi direkt) – nicht am iNet X
+static inline bool truma_heat_can_decoke(const TrumaHeatInfo &h) { return h.diesel && h.energy_style == HES_TRUMA; }
 static inline bool truma_heat_venting(const TrumaHeatInfo &h) { return h.heat_on && h.vent_mode >= 0 && h.heat_mode == h.vent_mode; }
 // Schrittweite der Solltemperatur: Alde kann halbe Grad, die Truma-Bedienteile (CP Plus, iNet, Combi direkt) nur ganze –
 // ein halber Schritt wurde dort gerundet und sah wie 1 Grad aus (Issue #5)

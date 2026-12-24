@@ -603,7 +603,9 @@ size_t dbglog_ring_size() { return s_ring_cfg; }
 // wenn der Debug-Log ihn braucht.
 const char *dbglog_cyd_sd() {
   static bool ok = false;
-  if (!ok) {
+  static uint8_t tries = 0;   // ohne Karte nicht endlos neu versuchen (alle 30 s + bei jedem Abruf der Weboberflaeche)
+  if (!ok && tries < 3) {
+    tries++;
     SD_MMC.setPins(38, 40, 39, 41, 48, 47);
     ok = SD_MMC.begin("/sd", false);
   }
@@ -616,7 +618,9 @@ const char *dbglog_cyd_sd() {
 const char *dbglog_cyd_sd() {
   static bool ok = false;
   static SPIClass spi(VSPI);
-  if (!ok) {
+  static uint8_t tries = 0;   // ohne Karte nicht endlos neu versuchen: jeder Versuch belegt den VSPI (VB #12);
+  if (!ok && tries < 3) {     // nach 3 Fehlversuchen erst wieder nach einem Neustart (Karte stecken, neu starten)
+    tries++;
     spi.begin(18, 19, 23, 5);
     ok = SD.begin(5, spi, 16000000, "/sd", 2);
     if (!ok) spi.end();

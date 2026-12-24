@@ -53,11 +53,14 @@ std::string btmod_hci_fw();
 std::string btmod_hci_fw_update(const uint8_t *img, size_t size, void (*progress)(size_t done, size_t total));
 // Gespeicherte Einstellung: BT-Modul eingeschaltet und auf einem dieser Pins (z. B. H2-Steckplatz von Zigbee direkt)
 bool btmod_hci_claims(int a, int b);
+// Funkteil ist das H2-Funkmodul (Bluetooth-Programm) auf dem H2-Steckplatz, kein C3-Modul (Update dann ueber h2_update)
+bool btmod_hci_is_h2();
 #else
 inline bool btmod_hci_on() { return false; }
 inline std::string btmod_hci_fw() { return ""; }
 inline int btmod_hci_uart() { return -1; }
 inline bool btmod_hci_claims(int, int) { return false; }
+inline bool btmod_hci_is_h2() { return false; }
 inline std::string btmod_hci_fw_update(const uint8_t *, size_t, void (*)(size_t, size_t)) {
   return "BT-Modul in dieser Firmware nicht enthalten";
 }

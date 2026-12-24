@@ -505,6 +505,16 @@ void h_state() {
     o["cells"] = f.cells;
     o["configured"] = f.configured;
   }
+  JsonArray bs = bm["seen"].to<JsonArray>();   // nicht erkannte Geraete der letzten Suche (von Hand zuordnen)
+  for (auto &x : bms_seen()) {
+    JsonObject o = bs.add<JsonObject>();
+    o["mac"] = x.mac;
+    o["name"] = x.name;
+    o["addr_type"] = x.addr_type;
+    o["rssi"] = x.rssi;
+    if (x.mid) o["mid"] = x.mid;
+    if (!x.svc.empty()) o["svc"] = x.svc;
+  }
   JsonArray bl = bm["log"].to<JsonArray>();
   for (auto &line : bms_log()) bl.add(line);
 #endif
@@ -547,6 +557,7 @@ void h_state() {
     o["age"] = x.age_s;
     o["pw"] = x.has_pw;
     o["auth"] = x.auth;
+    o["bonded"] = x.bonded;
     JsonArray ch = o["ch"].to<JsonArray>();
     for (auto &c : x.ch) {
       JsonObject co = ch.add<JsonObject>();
@@ -807,6 +818,7 @@ void h_shelly() {
   if (d["remove"].is<const char *>()) shb_remove(d["remove"].as<const char *>());
   if (!d["rename"].isNull()) shb_rename(d["rename"]["mac"] | "", d["rename"]["name"] | "");
   if (!d["pw"].isNull()) shb_set_password(d["pw"]["mac"] | "", d["pw"]["pw"] | "");
+  if (d["pair"].is<const char *>()) shb_pair(d["pair"].as<const char *>());
   if (!d["switch"].isNull()) {
     std::string key = d["switch"]["key"] | "";
     if (d["switch"]["on"].is<bool>()) shb_set_on(key, d["switch"]["on"]);

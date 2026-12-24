@@ -27,3 +27,12 @@ issues) is subject to:
 
 Third-party code only after discussion and only under a permissive licence (MIT, BSD, Apache-2.0) – in
 `src/third_party/` with its licence notice. Code under GPL/AGPL cannot be accepted.
+
+## Mitwirkende / Contributors
+
+Danke an alle, die mit Pull Requests, Patches oder genauen Fehlerberichten geholfen haben /
+Thanks to everyone who helped with pull requests, patches or detailed bug reports:
+
+- **wec-iis** – Victron-Übersicht auf dem CrowPanel Advanced 5" (800 × 480): Textlayout ohne Überlappung,
+  Quellenzeile nur bei Unterschied (#31, #33, #34) / Victron overview on the CrowPanel Advanced 5" (800 × 480):
+  non-overlapping text layout, source line shown only when it differs

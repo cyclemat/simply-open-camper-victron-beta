@@ -26,6 +26,7 @@ __attribute__((weak)) bool bt_panel_off() { return false; }
 #include "c6_filter.h"   // P4: Bluetooth-Vorfilter im Funkchip (eigene C6-Firmware)
 #include "dbglog.h"      // Debug-Log (dbglog_on): Diagnose nur wenn eingeschaltet
 #include "btmod.h"       // externes BT-Modul am Kabel (Bluetooth am Panel aus)
+#include "h2_update.h"   // Einmal-Start fuer das Funkmodul-Update: Bluetooth bleibt aus
 
 #include <Arduino.h>
 #include <atomic>
@@ -612,6 +613,13 @@ static void ble_init() {
     return;
   }
 #if WITH_BTMOD_HCI
+  if (btm_boot() && h2_update_once()) {
+    // Einmal-Start fuer das Funkmodul-Update: die Leitung gehoert Zigbee direkt, Bluetooth bleibt bis zum Neustart aus
+    static bool said = false;
+    if (!said) log_i("Bluetooth bleibt aus – das Funkmodul (H2) wird aktualisiert");
+    said = true;
+    return;
+  }
   if (btm_boot()) {
     // Externes BT-Modul ist der Funkteil (btmod_hci.cpp): der C6 bleibt ohne Bluetooth, NimBLE spricht ueber UART mit
     // dem Modul. Geht der Start nicht (Pins, Schnittstelle), bleibt Bluetooth aus – Grund auf der RS485-Seite.
@@ -814,7 +822,7 @@ static void btmod_tick(bool any_due) {
   }
   bool p_truma = ble_proto_on(BLE_P_TRUMA), p_vic = ble_proto_on(BLE_P_VICTRON), p_mop = ble_proto_on(BLE_P_MOPEKA);
   bool want_active = (p_truma && s_setup_scan) || (p_vic && victron_discovery_running()) ||
-                     (p_mop && mopeka_discovery_running()) || s_cen_until != 0 ||
+                     (p_mop && (mopeka_discovery_running() || mopeka_senso_poll_due())) || s_cen_until != 0 ||
                      (ble_proto_on(BLE_P_TPMS) && tpms_discovery_running());
   bool want_passive = (p_truma && any_due) || (p_vic && victron_has_devices()) || (p_mop && mopeka_has_devices()) ||
                       (ble_proto_on(BLE_P_TPMS) && tpms_has_devices()) || seelevel_ble_needed() || ble_needed_soon();
@@ -1030,7 +1038,7 @@ static void worker(void *) {
     bool scanning = s_ble_ready && NimBLEDevice::getScan()->isScanning();
     bool p_truma = ble_proto_on(BLE_P_TRUMA), p_vic = ble_proto_on(BLE_P_VICTRON), p_mop = ble_proto_on(BLE_P_MOPEKA);
     bool want_active = (p_truma && s_setup_scan) || (p_vic && victron_discovery_running()) ||
-                       (p_mop && mopeka_discovery_running()) || s_cen_until != 0 ||
+                       (p_mop && (mopeka_discovery_running() || mopeka_senso_poll_due())) || s_cen_until != 0 ||
                        (ble_proto_on(BLE_P_TPMS) && tpms_discovery_running());
     bool want_passive = (p_truma && any_due) || (p_vic && victron_has_devices()) || (p_mop && mopeka_has_devices()) ||
                         (ble_proto_on(BLE_P_TPMS) && tpms_has_devices()) ||

@@ -29,6 +29,8 @@ void inetx_pair_start() {}
 bool inetx_pairing() { return false; }
 bool inetx_paired() { return false; }
 void inetx_forget() {}
+bool inetx_diesel() { return false; }
+void inetx_set_diesel(bool) {}
 void inetx_ac_register() {}
 void inetx_disconnect() {}
 void inetx_ble_setup() {}
@@ -125,6 +127,7 @@ static std::map<std::string, uint16_t> s_owner;     // Thema -> Adresse des Gera
 static uint32_t s_last_rx_ms = 0;
 
 static bool s_paired = false;
+static std::atomic<bool> s_diesel{false};           // Einstellung: "Diesel" statt "Gas" anzeigen
 static std::string s_peer_id;                      // Identitaetsadresse des gekoppelten Bedienteils
 static std::string s_muid, s_uuid;
 static volatile bool s_pairing = false;
@@ -849,6 +852,7 @@ void inetx_begin() {
   s_frame = (uint8_t *)heap_caps_malloc(RX_MAX, MALLOC_CAP_SPIRAM);
   s_prefs.begin("inetx", false);
   s_paired = s_prefs.getBool("paired", false);
+  s_diesel = s_prefs.getBool("diesel", false);
   s_peer_id = s_prefs.getString("peer", "").c_str();
   s_muid = s_prefs.getString("muid", "").c_str();
   s_uuid = s_prefs.getString("uuid", "").c_str();
@@ -869,6 +873,17 @@ static void ensure_task() {
 }
 
 uint32_t inetx_version() { return s_ver; }
+
+bool inetx_diesel() { return s_diesel; }
+void inetx_set_diesel(bool on) {
+  if (on == s_diesel) return;
+  s_diesel = on;
+  Preferences p;   // eigenes Objekt: s_prefs benutzt beim Koppeln der Bluetooth-Task
+  p.begin("inetx", false);
+  p.putBool("diesel", on);
+  p.end();
+  s_ver++;
+}
 
 static bool is_alde() {
   Lock l;
@@ -897,6 +912,7 @@ bool inetx_get(TrumaHeatInfo &o) {
   o.water_boost = true;
   o.energy_writable = false;
   o.energy_style = HES_INETX;
+  o.diesel = !alde && s_diesel;   // nur Beschriftung
   Lock l;
   o.connected = s_ready;
   auto has = [](Param p) { return s_has[p]; };
@@ -1150,7 +1166,9 @@ void inetx_forget() {
       found = true;
     }
   }
-  if (!found && !hymer_paired()) NimBLEDevice::deleteAllBonds();   // alte Kopplung ohne gemerkte Adresse
+  // Frueher: ohne gemerkte Adresse ALLE Kopplungen geloescht – das traf auch Shelly, Akkus (Super B) und Hymer.
+  // Eine alte iNet-X-Kopplung ohne Adresse bleibt jetzt liegen (belegt nur einen Platz).
+  if (!found) log_w("iNet X: keine gemerkte Kopplung gefunden – andere Kopplungen bleiben erhalten");
   s_prefs.begin("inetx", false);
   s_prefs.putBool("paired", false);
   s_prefs.remove("peer");

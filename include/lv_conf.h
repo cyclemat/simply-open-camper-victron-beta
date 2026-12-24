@@ -11,7 +11,15 @@
 /*====================  Farben  ====================*/
 #define LV_COLOR_DEPTH 16
 #define LV_COLOR_16_SWAP 0
+/* 1: gezoomte Objekte (transform_zoom: Wettersymbol, Alarmseite, skalierte Kacheln) brauchen eine Ebene mit
+   Transparenz. Bei 0 laesst LVGL sie ganz weg ("Rendering this widget needs LV_COLOR_SCREEN_TRANSP 1").
+   NUR im CrowPanel-Advanced-5"-Build (P4, 800 x 480) ein – sonst 0, damit alle anderen Panels (RAM/Tempo)
+   unveraendert bleiben. */
+#if defined(BOARD_P4) && BOARD_P4 && defined(P4_LCD_W) && (P4_LCD_W == 800) && defined(P4_LCD_H) && (P4_LCD_H == 480)
+#define LV_COLOR_SCREEN_TRANSP 1
+#else
 #define LV_COLOR_SCREEN_TRANSP 0
+#endif
 #define LV_COLOR_MIX_ROUND_OFS 0
 #define LV_COLOR_CHROMA_KEY lv_color_hex(0x00ff00)
 

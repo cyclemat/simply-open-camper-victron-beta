@@ -38,6 +38,8 @@
 #endif
 #define SENS_IDX_BASE 10    // Werte: analog11 … (Steckplatz*4 + Wert, Panel bis analog74); analog1–4 = eigene Analogeingaenge
 #define SENS_TANK_BASE 4    // Tanks: tank5 … (Panel bis tank20; tank1–4 = Tanks mit Sonden)
+#define SENS_FAN_SW_BASE 40     // Luefter: Schalter "switch41" … (Leistung, dimmbar; Satellit-Schalter sind 1..16)
+#define SENS_FAN_AUTO_BASE 60   // Luefter: Schalter "switch61" … (Automatik an/aus)
 
 // Gasflaschen-Waage (HX711): Zustand fuer das Fenster am Panel. pct -1 = keine Flaschengroesse eingestellt.
 struct SensScale {
@@ -94,6 +96,11 @@ bool sat_sens_any();                                 // mindestens ein Sensor ei
 bool sat_sens_accel(float *g, int32_t *age_s);
 bool sat_sens_has_accel();                           // ein MPU-6050 ist eingerichtet
 uint32_t sat_sens_tick_ms();                         // Takt fuer sat_sens_loop: 20 ms mit Kontakten, sonst 200 ms
+// Luefter (Typ 25): ist idx ein Schalter der Luefter (Leistung SENS_FAN_SW_BASE+1.., Automatik SENS_FAN_AUTO_BASE+1..)?
+// Schalten: val 0 aus, 1 an, 2 umschalten, >= SAT_VAL_BRI0 Leistung % (Leistungs-Schalter -> "von Hand").
+bool sat_sens_is_sw_idx(uint8_t idx);
+bool sat_sens_switch(uint8_t idx, uint8_t val);
+bool sat_sens_has_fan();                             // mindestens ein Luefter eingerichtet
 // Zusatz-UARTs (SC16IS752, serport.h) am selben I2C-Bus: Baustein 0..4 eingerichtet? Adresse und Quarz (Hz).
 // Lesen ohne Sperre (aus beliebigem Task); I2C-Zugriff nur ueber den Bus der Sensoren.
 bool sat_sens_sc16(int chip, uint8_t *addr, uint32_t *hz);
@@ -113,6 +120,9 @@ inline bool sat_sens_sc16(int, uint8_t *, uint32_t *) { return false; }
 inline bool sat_sens_i2c_write(uint8_t, const uint8_t *, size_t) { return false; }
 inline bool sat_sens_i2c_read(uint8_t, uint8_t, uint8_t *, size_t) { return false; }
 inline uint32_t sat_sens_tick_ms() { return 200; }
+inline bool sat_sens_is_sw_idx(uint8_t) { return false; }
+inline bool sat_sens_switch(uint8_t, uint8_t) { return false; }
+inline bool sat_sens_has_fan() { return false; }
 inline bool sat_sens_accel(float *, int32_t *) { return false; }
 inline bool sat_sens_has_accel() { return false; }
 inline bool sat_sens_any() { return false; }

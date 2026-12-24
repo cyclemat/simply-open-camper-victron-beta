@@ -21,6 +21,7 @@
 #else
 #include "sat_config.h"
 #include "sat_io.h"
+#include "../i18n/i18n.h"
 #endif
 #include "../mopeka.h"
 #include "../tpms.h"
@@ -758,6 +759,9 @@ static void collect_raw(ItemList &s_items) {
         case 'H': t = num(s.val, 0, "%"); break;
         case 'P': t = num(s.val, 0, "%"); break;
         case 'C': t = std::to_string((long)lroundf(s.val)); break;
+        case 'W': t = num(s.val, fabsf(s.val) < 10 ? 1 : 0, "W"); break;
+        case 'A': t = num(s.val, 2, "A"); break;
+        case 'E': t = num(s.val, 2, "kWh"); break;
         case 'I': t = std::string(tr("Eingang")) + " " + std::to_string(n + 1) + " " + (s.val > 0.5f ? tr("an") : tr("aus")); break;
       }
       if (t.empty()) continue;
@@ -2666,7 +2670,7 @@ static void clock_text() {
   char b[24];
   snprintf(b, sizeof(b), "%02d:%02d", tm.tm_hour, tm.tm_min);
   lv_label_set_text(s_clk_time, b);
-  snprintf(b, sizeof(b), "%s, %02d.%02d.%04d", DAYS[tm.tm_wday % 7], tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
+  snprintf(b, sizeof(b), "%s, %02d.%02d.%04d", tr(DAYS[tm.tm_wday % 7]), tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
   lv_label_set_text(s_clk_date, b);
   // leicht versetzen (alle 5 Minuten eine andere Stelle)
   int step = (tm.tm_min / 5) % 4;

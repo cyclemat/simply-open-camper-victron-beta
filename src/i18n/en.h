@@ -363,6 +363,7 @@
 {"nicht verfügbar", "not available"},
 {"Wasserpumpe", "Water pump"},
 {"Durchfluss", "Flow"},
+{"CARAWATER (Bluetooth)", "CARAWATER (Bluetooth)"},
 {"Nicht eingerichtet", "Not set up"},
 {"Verbunden, warte auf Daten …", "Connected, waiting for data …"},
 {"Getrennt, verbinde neu …", "Disconnected, reconnecting …"},
@@ -456,6 +457,7 @@
 {"Kein WLAN – zuerst mit dem Netz des GX verbinden.", "No WiFi – connect to the GX network first."},
 {"Suche …", "Searching …"},
 {"Suche konnte nicht starten (Speicher).", "Search could not start (memory)."},
+{"Shelly (Bluetooth)", "Shelly (Bluetooth)"},
 {"offline", "offline"},
 {"Hauptschalter", "Main switch"},
 {"Heizung", "Heating"},
@@ -645,6 +647,8 @@
 {"OFF", "OFF"},
 {"CO2", "CO2"},
 {"kWh", "kWh"},
+{"Feuchte", "Moisture"},
+{"Energie", "Energy"},
 {"Gas", "Gas"},
 {"Internet", "Internet"},
 {"Uhrenchip", "RTC chip"},
@@ -844,6 +848,8 @@
 {"Abkühlen", "Cooling down"},
 {" min", " min"},
 {"Webasto", "Webasto"},
+{"Sensoren am Kabel", "Wired sensors"},
+{"Sensoren", "Sensors"},
 {"An", "On"},
 {"zu", "closed"},
 {"Schalter", "Switch"},
@@ -871,12 +877,14 @@
 {"MQTT verbunden", "MQTT connected"},
 {"Ladestrom (max.)", "Charging current (max.)"},
 {"Netzstrom-Begrenzung", "Input current limit"},
+{"Dieses Gerät ist gerade nicht verfügbar.", "This device is currently not available."},
 {"Verbinde mit ", "Connect to"},
 {"online", "online"},
 {"verbunden", "connected"},
 {"HobbyConnect", "HobbyConnect"},
 {"Bluetooth Connector S-BC", "Bluetooth Connector S-BC"},
 {"EcoFlow-Benutzer-ID", "EcoFlow user ID"},
+{"noch nicht verbunden", "not connected yet"},
 {"Ausgang an", "Output on"},
 {"Ausgang aus", "Output off"},
 {"Cerbo GX verbunden", "Cerbo GX connected"},
@@ -894,6 +902,10 @@
 {"Dieses Gerät lässt sich nicht schalten", "This device cannot be switched"},
 {"Suche fehlgeschlagen - bitte nochmal.", "Search failed - please try again."},
 {"Update fehlgeschlagen", "Update failed"},
+{"Satellit offline", "Satellite offline"},
+{"nicht in Zigbee2MQTT", "not in Zigbee2MQTT"},
+{"Satellit meldet sich nicht", "Satellite not reporting"},
+{"Dieses Gerät ist in Zigbee2MQTT nicht (mehr) vorhanden.", "This device no longer exists in Zigbee2MQTT."},
 {"TD40/TD200", "TD40/TD200"},
 {"Einrichten", "Set up"},
 {"Einrichtung ", "Setup "},
@@ -1073,4 +1085,22 @@
     {"GPS des Panels", "Panel GPS"},  // gx_out.cpp GPS (0.2.56)
     {"GPS ist aus", "GPS is off"},  // gx_out.cpp GPS (0.2.56)
     {"Höchstens eine GPS-Position je Panel.", "At most one GPS position per panel."},  // gx_out.cpp GPS (0.2.56)
+    {"Funkmodul H2, älter als 0.2.60", "H2 radio module, older than 0.2.60"},  // H2-Update im BT-Betrieb (h2_update / btmod_hci / ui_settings)
+    {"Das H2-Funkmodul wird über den Funkmodul-Updater aktualisiert", "The H2 radio module is updated via the radio module updater"},  // H2-Update im BT-Betrieb (h2_update / btmod_hci / ui_settings)
+    {"Das Panel startet neu und aktualisiert das Funkmodul (H2) – etwa 3 bis 5 Minuten.", "The panel restarts and updates the radio module (H2) – about 3 to 5 minutes."},  // H2-Update im BT-Betrieb (h2_update / btmod_hci / ui_settings)
+    {"Funkmodul-Update: Suche nach neuer Firmware …", "Radio module update: looking for new firmware …"},  // H2-Update im BT-Betrieb (h2_update / btmod_hci / ui_settings)
+    {"Lüfter (PC-Lüfter 2-/3-/4-polig, temperaturgesteuert)", "Fan (PC fan 2-/3-/4-pin, temperature-controlled)"},  // Lüfter (sat_sens Typ 25)
+    {"Automatik", "Automatic"},  // Lüfter (sat_sens Typ 25)
+    {"Automatik – aus", "Automatic – off"},  // Lüfter (sat_sens Typ 25)
+    {"ausgeschaltet", "switched off"},  // Lüfter (sat_sens Typ 25)
+    {"wartet auf die Temperatur", "waiting for the temperature"},  // Lüfter (sat_sens Typ 25)
+    {"Temperatur fehlt – läuft voll", "Temperature missing – running at full power"},  // Lüfter (sat_sens Typ 25)
+    {"Lüfter dreht nicht", "Fan not turning"},  // Lüfter (sat_sens Typ 25)
+    {"Lüfter nicht eingerichtet", "Fan not set up"},  // Lüfter (sat_sens Typ 25)
+    {"nicht gekoppelt – in der Shelly-App die Bluetooth-Kopplung starten und hier „Koppeln“ drücken", "not paired – start Bluetooth pairing in the Shelly app and press “Pair” here"},  // Shelly-BT Kopplung (VB #15)
+    {"Kopplung angefordert – Kopplungsmodus am Shelly starten", "Pairing requested – start pairing mode on the Shelly"},  // Shelly-BT Kopplung (VB #15)
+    {"Kopplung fehlgeschlagen – Kopplungsmodus am Shelly aktiv?", "Pairing failed – is pairing mode active on the Shelly?"},  // Shelly-BT Kopplung (VB #15)
+    {"Shelly hat die Verbindung getrennt", "Shelly closed the connection"},  // Shelly-BT Kopplung (VB #15)
+    {"Analogeingang", "Analog input"},  // Shelly-BT Messwerte
+    {"Impulse", "Pulses"},  // Shelly-BT Messwerte
 // clang-format on

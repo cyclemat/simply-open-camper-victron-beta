@@ -24,6 +24,9 @@ void inetx_pair_start();
 bool inetx_pairing();
 bool inetx_paired();
 void inetx_forget();
+// Brennstoff der Heizung am iNet X: nur fuer die Beschriftung ("Diesel" statt "Gas"), Einstellung in der Weboberflaeche
+bool inetx_diesel();
+void inetx_set_diesel(bool on);
 void inetx_ac_register();   // Truma Aventa als Klima-Kachel (heat_ext), aus inetx_begin
 void inetx_disconnect();                                     // Protokoll ausgeschaltet: Verbindung trennen, Kopplung bleibt
 

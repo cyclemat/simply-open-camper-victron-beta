@@ -690,6 +690,14 @@ std::string mopeka_source_text(const std::string &model_text) {
   return "Mopeka " + model_text;
 }
 
+bool mopeka_senso_poll_due() {
+  if ((millis() % 300000UL) >= 15000UL) return false;   // nur in den ersten 15 s jeder 5. Minute
+  Lock l;
+  for (auto &s : s_sens)
+    if (is_senso(s.model)) return true;
+  return false;
+}
+
 bool mopeka_discovery_running() {
   if (s_disc && (int32_t)(millis() - s_disc_until) >= 0) {
     s_disc = false;
