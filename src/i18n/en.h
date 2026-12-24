@@ -991,6 +991,8 @@
 {"Signal", "signal"},
 {"seit dem Start kein Bluetooth-Signal vom Shelly empfangen – Bluetooth am Shelly an, in Reichweite?", "no Bluetooth signal from the Shelly since start – Bluetooth on the Shelly enabled, in range?"},
 // iPixel-LED-Anzeigen (ipixel.cpp, ui_ipixel.cpp)
+{"BT-Programm", "BT program"},
+{"Zigbee-Programm", "Zigbee program"},
 {"unbekannt", "unknown"},
 {"Das ist ein Rotarex-DIMES-Gassensor – hier entfernen und unter Gas einrichten", "This is a Rotarex DIMES gas sensor – remove it here and set it up under Gas"},
 {"Das ist ein Rotarex-DIMES-Gassensor – bitte unter Gas einrichten", "This is a Rotarex DIMES gas sensor – please set it up under Gas"},
